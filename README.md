@@ -153,6 +153,25 @@ src-tauri/src/
 
 ## Using it
 
+**Start.** Launching asks one thing: open a local account, or connect to a vault another device is
+sharing.
+
+**Accounts.** An account is a name plus a vault folder. Several can live on one device; the list of
+them is per device (`~/.config/app.vault.encrypted/accounts.json`), not part of any vault, so it can
+be cleared without touching your data. Create one, or import a folder copied from another machine —
+the account name is read from the folder's own `vault.json`. *Forget* only removes the entry; the
+folder stays put.
+
+**The account name is bound into the key.** The same password under a different name derives a
+different key and does not open the vault. It is mixed in after scrypt rather than used as the scrypt
+salt, because a salt the attacker already knows buys nothing over a random one, which is what defeats
+precomputation.
+
+**Connect to a server.** On the other device, Settings → Sharing, then enter its address and token
+here. The master password is typed on this device and never sent; only ciphertext crosses the
+connection. The address must be on a private range, and requests go through Rust, so the webview
+itself still makes no network calls and the CSP stays `connect-src 'none'`.
+
 **View and play.** Click a file to open it. Images, video, audio, PDF and text all preview in
 place, decrypted into memory and revoked when you close the viewer. There is no preview for other
 kinds of file; export them instead. The preview limit is 256 MB, because the whole file has to fit
