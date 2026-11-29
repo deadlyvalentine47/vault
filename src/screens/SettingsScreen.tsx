@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { AppShell, type View } from '../components/AppShell'
 import { aeadBackendName } from '../vault/crypto'
-import { getVaultLocation, setVaultLocation } from '../vault/location'
+import { getVaultLocation, pickFolder, setVaultLocation } from '../vault/location'
 import type { VaultSession } from '../vault/session'
 
 interface Props {
@@ -159,16 +159,32 @@ export function SettingsScreen({ session, onNavigate, onLock }: Props) {
                 </dl>
                 {location !== null ? (
                   <form onSubmit={move}>
-                    <label>
-                      Move to another folder (absolute path)
-                      <input
-                        type="text"
-                        value={target}
-                        spellCheck={false}
-                        placeholder="/mnt/storage/vault"
-                        onChange={(event) => setTarget(event.target.value)}
-                      />
-                    </label>
+                    <div className="field">
+                      <span className="field-label">Move to another folder</span>
+                      <div className="picker-row">
+                        <input
+                          type="text"
+                          value={target}
+                          spellCheck={false}
+                          placeholder="/mnt/storage/vault"
+                          onChange={(event) => setTarget(event.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="ghost"
+                          onClick={() =>
+                            void pickFolder().then(
+                              (picked) => {
+                                if (picked) setTarget(picked)
+                              },
+                              (caught) => setError(String(caught)),
+                            )
+                          }
+                        >
+                          Choose…
+                        </button>
+                      </div>
+                    </div>
                     <button type="submit" disabled={moving || target.trim() === ''}>
                       {moving ? 'Moving…' : 'Use this folder'}
                     </button>

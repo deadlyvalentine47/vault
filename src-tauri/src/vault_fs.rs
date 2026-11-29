@@ -479,3 +479,22 @@ mod tests {
     std::fs::remove_dir_all(&root).ok();
   }
 }
+
+// A native folder picker, so a location can be chosen instead of typed.
+// Desktop only: rfd has no mobile backend, and the dependency is scoped to
+// desktop targets so the mobile builds do not try to compile it.
+#[tauri::command]
+pub async fn pick_folder() -> Result<Option<String>, String> {
+  #[cfg(any(target_os = "android", target_os = "ios"))]
+  {
+    Err("choosing a folder is not available on this platform yet".into())
+  }
+  #[cfg(not(any(target_os = "android", target_os = "ios")))]
+  {
+    let picked = rfd::AsyncFileDialog::new()
+      .set_title("Choose a folder for the vault")
+      .pick_folder()
+      .await;
+    Ok(picked.map(|handle| handle.path().to_string_lossy().to_string()))
+  }
+}

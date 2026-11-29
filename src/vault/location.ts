@@ -16,3 +16,10 @@ export async function setVaultLocation(path: string): Promise<string> {
   const { invoke } = await import('@tauri-apps/api/core')
   return invoke<string>('set_vault_location', { path })
 }
+
+/** Opens the platform's folder picker. Desktop only; returns null if cancelled. */
+export async function pickFolder(): Promise<string | null> {
+  if (!inTauri()) return null
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<string | null>('pick_folder')
+}

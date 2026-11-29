@@ -9,7 +9,7 @@ import {
   type AccountEntry,
 } from '../vault/accounts'
 import { fromUtf8 } from '../vault/bytes'
-import { setVaultLocation } from '../vault/location'
+import { pickFolder, setVaultLocation } from '../vault/location'
 import { VaultSession } from '../vault/session'
 import { VAULT_META_FILE, type VaultStorage } from '../vault/storage'
 import { createStorage } from '../vault/storage-factory'
@@ -231,16 +231,32 @@ export function AccountsScreen({ onOpen, onSession, onBack }: Props) {
                 onChange={(event) => setConfirm(event.target.value)}
               />
             </label>
-            <label>
-              Folder
-              <input
-                type="text"
-                value={folder}
-                spellCheck={false}
-                placeholder={suggested || 'Leave empty to use the default folder'}
-                onChange={(event) => setFolder(event.target.value)}
-              />
-            </label>
+            <div className="field">
+              <span className="field-label">Folder</span>
+              <div className="picker-row">
+                <input
+                  type="text"
+                  value={folder}
+                  spellCheck={false}
+                  placeholder={suggested || 'Leave empty to use the default folder'}
+                  onChange={(event) => setFolder(event.target.value)}
+                />
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() =>
+                    void pickFolder().then(
+                      (picked) => {
+                        if (picked) setFolder(picked)
+                      },
+                      (caught) => setError(String(caught)),
+                    )
+                  }
+                >
+                  Choose…
+                </button>
+              </div>
+            </div>
             <p className="muted small">
               {folder.trim() === ''
                 ? `Leave empty to use ${suggested || 'the default folder'}.`
