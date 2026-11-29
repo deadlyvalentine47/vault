@@ -27,6 +27,31 @@ export default function App() {
   // vault held by this site.
   const native = inTauri()
 
+  // Locking drops the key, and there is no session on disk to restore, so a
+  // closed app is a locked app. This also covers minimising and leaving it.
+  useEffect(() => {
+    let timer: number | undefined
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        timer = window.setTimeout(() => {
+          void stopSharing().catch(() => undefined)
+          setSession(null)
+          setView('files')
+          setPending(null)
+          setStage('start')
+        }, 30_000)
+      } else if (timer !== undefined) {
+        window.clearTimeout(timer)
+        timer = undefined
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      if (timer !== undefined) window.clearTimeout(timer)
+    }
+  }, [])
+
   useEffect(() => {
     if (native) return
     createStorage()

@@ -98,6 +98,18 @@ pub fn config_write(app: AppHandle, name: String, value: String) -> Result<(), S
   std::fs::rename(&temp, &path).map_err(|e| e.to_string())
 }
 
+// The folder new accounts live under, so the client can show the resolved
+// path while a name is being typed.
+#[tauri::command]
+pub fn account_root(app: AppHandle) -> Result<String, String> {
+  let dir = app
+    .path()
+    .app_data_dir()
+    .map_err(|e| e.to_string())?
+    .join("accounts");
+  Ok(dir.to_string_lossy().to_string())
+}
+
 // A stable folder for a new account, derived from its name.
 #[tauri::command]
 pub fn default_account_path(app: AppHandle, name: String) -> Result<String, String> {

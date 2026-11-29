@@ -67,6 +67,13 @@ export async function removeAccount(id: string): Promise<AccountEntry[]> {
   return next
 }
 
+/** The folder new accounts live under on this device. */
+export async function defaultAccountRoot(): Promise<string> {
+  if (!inTauri()) return ''
+  const { invoke } = await core()
+  return invoke<string>('account_root')
+}
+
 /** A stable folder for a new local account. */
 export async function defaultAccountPath(name: string): Promise<string> {
   if (!inTauri()) throw new Error('accounts need the desktop or mobile app')

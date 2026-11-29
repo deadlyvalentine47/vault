@@ -30,6 +30,7 @@ pub fn run() {
       vault_fs::config_read,
       vault_fs::config_write,
       vault_fs::default_account_path,
+      vault_fs::account_root,
       serve::serve_start,
       serve::serve_stop,
       serve::serve_status,

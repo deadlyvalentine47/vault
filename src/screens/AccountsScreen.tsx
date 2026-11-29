@@ -3,6 +3,7 @@ import { Confirm } from '../components/Confirm'
 import {
   addAccount,
   defaultAccountPath,
+  defaultAccountRoot,
   listAccounts,
   removeAccount,
   type AccountEntry,
@@ -22,6 +23,14 @@ interface Props {
 
 type Mode = 'list' | 'create' | 'import'
 
+// Mirrors the Rust slug: keep letters, digits, dash and underscore.
+function slugify(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '-')
+    .replace(/^-+|-+$/g, '')
+}
+
 export function AccountsScreen({ onOpen, onSession, onBack }: Props) {
   const [accounts, setAccounts] = useState<AccountEntry[]>([])
   const [mode, setMode] = useState<Mode>('list')
@@ -34,10 +43,19 @@ export function AccountsScreen({ onOpen, onSession, onBack }: Props) {
   const [folder, setFolder] = useState('')
   const [importPath, setImportPath] = useState('')
   const [confirming, setConfirming] = useState<AccountEntry | null>(null)
+  const [accountRoot, setAccountRoot] = useState('')
 
   useEffect(() => {
     listAccounts().then(setAccounts, () => setAccounts([]))
   }, [])
+
+  useEffect(() => {
+    defaultAccountRoot().then(setAccountRoot, () => setAccountRoot(''))
+  }, [])
+
+  // Derived while rendering: the folder is shown before it is created, so it
+  // is a decision rather than a surprise.
+  const suggested = accountRoot && name.trim() ? `${accountRoot}/${slugify(name)}` : ''
 
   async function open(entry: AccountEntry) {
     setError('')
@@ -214,15 +232,25 @@ export function AccountsScreen({ onOpen, onSession, onBack }: Props) {
               />
             </label>
             <label>
-              Folder (leave empty for a default one)
+              Folder
               <input
                 type="text"
                 value={folder}
                 spellCheck={false}
-                placeholder="/mnt/storage/vault-alice"
+                placeholder={suggested || 'Leave empty to use the default folder'}
                 onChange={(event) => setFolder(event.target.value)}
               />
             </label>
+            <p className="muted small">
+              {folder.trim() === ''
+                ? `Leave empty to use ${suggested || 'the default folder'}.`
+                : `The vault will live in ${folder}.`}
+            </p>
+            <p className="muted small">
+              On Android and iOS the default folder is inside the app’s private storage. Clearing
+              the app’s data, or uninstalling it, deletes that folder. Pick a folder in Documents
+              if the vault has to survive that.
+            </p>
             <p className="muted small">
               The account name is part of the key derivation: the same password under a different
               name will not open this vault.
