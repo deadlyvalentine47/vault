@@ -14,6 +14,8 @@ import { stopSharing } from './vault/share'
 import type { VaultStorage } from './vault/storage'
 import { createStorage, inTauri } from './vault/storage-factory'
 import { runBack, useBackHandler } from './lib/back'
+import { listen } from '@tauri-apps/api/event'
+import { invoke } from '@tauri-apps/api/core'
 
 type Stage = 'start' | 'accounts' | 'connect' | 'unlock' | 'share'
 
@@ -52,25 +54,31 @@ export default function App() {
     session !== null,
   )
 
-  // Locking drops the key, and there is no session on disk to restore, so a
-  // closed app is a locked app. This also covers minimising and leaving it.
-  //
-  // Android's back button pops webview history, and with none it closes the
-  // app. One spare entry turns a press into a call to whatever the innermost
-  // screen says "back" means; at the very start screen there is nothing to go
-  // back to, so the press is left alone and the app closes as expected.
+  // Android closes the app on back unless something listens for Tauri's
+  // `back-button` event. Registering a listener hands every press to us, so we
+  // navigate first and only close when there is genuinely nowhere to go.
   useEffect(() => {
-    const spare = () => history.pushState({ vault: true }, '')
-    spare()
-    const onPop = () => {
+    if (!native) return
+    let stop: (() => void) | undefined
+    let cancelled = false
+
+    void listen('back-button', () => {
       const atStart = !sessionRef.current && stageRef.current === 'start'
-      if (atStart) return
+      if (atStart) {
+        void invoke('close_app').catch(() => undefined)
+        return
+      }
       runBack()
-      spare()
+    }).then((unlisten) => {
+      if (cancelled) unlisten()
+      else stop = unlisten
+    })
+
+    return () => {
+      cancelled = true
+      stop?.()
     }
-    window.addEventListener('popstate', onPop)
-    return () => window.removeEventListener('popstate', onPop)
-  }, [])
+  }, [native])
 
   useEffect(() => {
     let timer: number | undefined

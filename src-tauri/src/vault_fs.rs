@@ -541,3 +541,35 @@ pub fn storage_check(app: AppHandle) -> Result<StorageState, String> {
   };
   Ok(StorageState { ready: reason.is_empty(), path, reason })
 }
+
+// Android's webview bridge carries no request body, so a raw `write_blob` can
+// never work there: Tauri's own ipc-protocol.js says so and routes every
+// invoke through postMessage as JSON. Bytes therefore travel base64, in
+// pieces, and land in a .partial file that is renamed into place at the end so
+// an interrupted write still leaves nothing half-written.
+#[tauri::command]
+pub fn append_blob(app: AppHandle, path: String, data: String, offset: u64) -> Result<u64, String> {
+  use base64::{engine::general_purpose::STANDARD, Engine as _};
+  let root = vault_root(&app)?;
+  let full = resolve_for_write(&root, &format!("{path}.partial"))?;
+
+  let bytes = STANDARD.decode(data.as_bytes()).map_err(|e| e.to_string())?;
+  let mut file = if offset == 0 {
+    std::fs::File::create(&full).map_err(|e| e.to_string())?
+  } else {
+    std::fs::OpenOptions::new()
+      .append(true)
+      .open(&full)
+      .map_err(|e| e.to_string())?
+  };
+  std::io::Write::write_all(&mut file, &bytes).map_err(|e| e.to_string())?;
+  file.metadata().map(|m| m.len()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn commit_blob(app: AppHandle, path: String) -> Result<(), String> {
+  let root = vault_root(&app)?;
+  let partial = resolve_for_write(&root, &format!("{path}.partial"))?;
+  let full = resolve_for_write(&root, &path)?;
+  std::fs::rename(&partial, &full).map_err(|e| e.to_string())
+}

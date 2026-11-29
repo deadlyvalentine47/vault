@@ -1,9 +1,10 @@
 import { describe, expect, it, beforeAll } from 'vitest'
-import { fromUtf8 } from './bytes'
+import { fromBase64, fromUtf8 } from './bytes'
 import { VaultSession } from './session'
 import { MemoryStorage } from './storage-memory'
 import { VAULT_INDEX_FILE, VAULT_META_FILE, blobPath } from './storage'
 import { encryptIndex, parseMeta, unlockVault, WrongPasswordError } from './vault'
+import { openShareManifest } from './share-link'
 
 const PASSWORD = 'correct horse battery staple'
 const SECRET = 'SUPER_SECRET_CONTENT_MARKER'
@@ -451,5 +452,44 @@ describe('range reads', () => {
     const { session, entry, plaintext } = await vaultWith(CHUNK * 2 + 37)
     const slice = await session.readRange(entry.id, CHUNK * 2, 100)
     expect(slice).toEqual(plaintext.slice(CHUNK * 2))
+  })
+})
+
+describe('sharing a folder without every file in it', () => {
+  const file = (name: string, folderId: string | null) => ({
+    name,
+    mime: 'text/plain',
+    data: new TextEncoder().encode(name),
+    folderId,
+  })
+
+  it('still shows the folder, with only the files that were picked', async () => {
+    const storage = new MemoryStorage()
+    const session = await VaultSession.create(storage, PASSWORD, 'tester')
+    const folder = await session.createFolder('folder2')
+    const one = await session.addFile(file('a.txt', folder.id))
+    await session.addFile(file('b.txt', folder.id))
+    await session.addFile(file('c.txt', folder.id))
+
+    // Only one of the three files inside is shared.
+    const record = await session.createShare({
+      name: 'partial',
+      password: 'pw',
+      permissions: { read: true, write: false },
+      expiresAt: null,
+      fileIds: [one.id],
+    })
+    const manifest = await session.shareManifest(record.id)
+
+    // The manifest is encrypted, so read it the way a guest would.
+    const { manifest: opened } = await openShareManifest(
+      manifest,
+      'pw',
+      fromBase64(record.salt),
+      record.id,
+    )
+    expect(opened.folders?.map((entry) => entry.name)).toEqual(['folder2'])
+    expect(opened.files.map((entry) => entry.name)).toEqual(['a.txt'])
+    expect(opened.files[0].folderId).toBe(folder.id)
   })
 })

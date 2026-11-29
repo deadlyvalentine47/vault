@@ -283,7 +283,25 @@ export class VaultSession {
 
     // The guest rebuilds the tree from these, so a folder whose parent is not
     // itself shared has to look like a root or it would be unreachable.
-    const folders = this.scopeFolders(folderIds)
+    //
+    // A folder is included whenever it holds a shared file, not only when the
+    // whole folder was picked: sharing two of three files from a folder is
+    // still sharing that folder, and the guest should see them where they live
+    // rather than loose at the share root.
+    const included = new Map<string, VaultFolder>()
+    for (const folder of this.scopeFolders(folderIds)) included.set(folder.id, folder)
+    for (const entry of entries) {
+      const walked = new Set<string>()
+      let cursor = entry.folderId ?? null
+      while (cursor && !walked.has(cursor)) {
+        walked.add(cursor)
+        const folder = this.index.folders.find((candidate) => candidate.id === cursor)
+        if (!folder) break
+        included.set(folder.id, folder)
+        cursor = folder.parentId
+      }
+    }
+    const folders = [...included.values()]
     const folderSet = new Set(folders.map((folder) => folder.id))
 
     // Each file's key is unwrapped with the vault key and re-wrapped under the

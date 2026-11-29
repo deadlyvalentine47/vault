@@ -33,4 +33,11 @@ class StorageAccessPlugin(private val host: android.app.Activity) : Plugin(host)
     result.put("opened", true)
     invoke.resolve(result)
   }
+
+  /** Back on the start screen: nothing to navigate to, so close the app. */
+  @Command
+  fun closeApp(invoke: Invoke) {
+    invoke.resolve()
+    host.finish()
+  }
 }

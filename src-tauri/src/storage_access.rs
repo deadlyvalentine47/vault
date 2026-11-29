@@ -53,3 +53,24 @@ pub fn open_storage_settings<R: Runtime>(app: tauri::AppHandle<R>) -> Result<(),
     Err("only Android has this setting".to_string())
   }
 }
+
+// Back at the start screen there is nothing to navigate to, so the press should
+// close the app the way it normally would. Once JS listens for `back-button`
+// Tauri stops doing that by itself, so it has to be asked for.
+#[tauri::command]
+pub fn close_app<R: Runtime>(app: tauri::AppHandle<R>) -> Result<(), String> {
+  #[cfg(target_os = "android")]
+  {
+    let handle = app.state::<StorageAccess<R>>();
+    handle
+      .0
+      .run_mobile_plugin::<serde_json::Value>("closeApp", serde_json::Value::Null)
+      .map(|_| ())
+      .map_err(|error| error.to_string())
+  }
+  #[cfg(not(target_os = "android"))]
+  {
+    let _ = app;
+    Err("only Android needs this".to_string())
+  }
+}
