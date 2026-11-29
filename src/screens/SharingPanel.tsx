@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { copyText, sharingStatus, startSharing, stopSharing, type ServeInfo } from '../vault/share'
+import { exposeShare, unexposeShare, type ExposeInfo } from '../vault/expose'
 import { buildShareLink } from '../vault/share-client'
 import { newSharePassword, type ShareRecord } from '../vault/share-link'
 import type { VaultSession } from '../vault/session'
@@ -43,6 +44,8 @@ function expiryLabel(expiresAt: number | null, now: number): string {
 
 export function SharingPanel({ session }: Props) {
   const [server, setServer] = useState<ServeInfo | null>(null)
+  const [exposure, setExposure] = useState<ExposeInfo | null>(null)
+  const [exposeNote, setExposeNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -88,10 +91,25 @@ export function SharingPanel({ session }: Props) {
     setError('')
     try {
       if (server) {
+        await unexposeShare(server.port).catch(() => undefined)
         await stopSharing()
         setServer(null)
+        setExposure(null)
+        setExposeNote('')
       } else {
-        setServer(await startSharing())
+        const info = await startSharing()
+        setServer(info)
+        setExposure(null)
+        setExposeNote('')
+        const host = info.addresses[0] ? new URL(info.addresses[0]).hostname : ''
+        if (host) {
+          try {
+            setExposure(await exposeShare(info.port, host))
+          } catch (caught) {
+            // Same-network only; say why rather than handing over a dead link.
+            setExposeNote(String(caught))
+          }
+        }
       }
     } catch (caught) {
       setError(String(caught))
@@ -161,7 +179,8 @@ export function SharingPanel({ session }: Props) {
 
   function linkFor(share: ShareRecord): string | null {
     if (!server) return null
-    const base = server.addresses[0]
+    // Prefer the public address, so the link works from another network.
+    const base = exposure?.address ?? server.addresses[0]
     return base ? buildShareLink(base, share.id, share.token) : null
   }
 
@@ -177,8 +196,19 @@ export function SharingPanel({ session }: Props) {
         <button type="button" className="ghost" onClick={() => void toggleServer()} disabled={busy}>
           {server ? 'Stop the share server' : 'Start the share server'}
         </button>
-        {server && <span className="badge">{server.addresses[0]}</span>}
+        {server && <span className="badge">{exposure?.address ?? server.addresses[0]}</span>}
       </div>
+
+      {exposure && (
+        <p className="notice">
+          Reachable from another network at {exposure.address}. The link below uses it.
+        </p>
+      )}
+      {!exposure && exposeNote && (
+        <p className="muted">
+          Same network only: {exposeNote}
+        </p>
+      )}
 
       {error && <p className="error">{error}</p>}
 

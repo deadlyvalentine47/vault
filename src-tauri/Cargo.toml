@@ -28,6 +28,7 @@ axum = "0.8.9"
 tokio = { version = "1.54.1", features = ["net", "rt", "sync", "macros"] }
 tauri-plugin-http = "2.9.0"
 sha2 = "0.11.2"
+igd-next = { version = "0.18.0", features = ["aio_tokio"] }
 
 [profile.release]
 codegen-units = 1

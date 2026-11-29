@@ -1,3 +1,4 @@
+mod expose;
 mod serve;
 mod vault_fs;
 
@@ -32,6 +33,8 @@ pub fn run() {
       serve::serve_start,
       serve::serve_stop,
       serve::serve_status,
+      expose::share_expose,
+      expose::share_expose_stop,
     ])
     .run(tauri::generate_context!())
     .expect("error while running tauri application");
