@@ -44,3 +44,10 @@ export async function storageCheck(): Promise<StorageState | null> {
   const { invoke } = await import('@tauri-apps/api/core')
   return invoke<StorageState>('storage_check')
 }
+
+/** Opens Android's "All files access" page. No-op where it does not exist. */
+export async function openStorageSettings(): Promise<void> {
+  if (!inTauri()) return
+  const { invoke } = await import('@tauri-apps/api/core')
+  await invoke('open_storage_settings')
+}

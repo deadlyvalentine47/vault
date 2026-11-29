@@ -12,6 +12,7 @@ import { fromUtf8 } from '../vault/bytes'
 import {
   pickFolder,
   platformKind,
+  openStorageSettings,
   setVaultLocation,
   storageCheck,
   type PlatformKind,
@@ -53,6 +54,7 @@ export function AccountsScreen({ onOpen, onSession, onBack }: Props) {
   const [accountRoot, setAccountRoot] = useState('')
   const [platform, setPlatform] = useState<PlatformKind>('desktop')
   const [storage, setStorage] = useState<StorageState | null>(null)
+  const [openedSettings, setOpenedSettings] = useState(false)
 
   useEffect(() => {
     listAccounts().then(setAccounts, () => setAccounts([]))
@@ -62,6 +64,16 @@ export function AccountsScreen({ onOpen, onSession, onBack }: Props) {
     defaultAccountRoot().then(setAccountRoot, () => setAccountRoot(''))
     platformKind().then(setPlatform, () => setPlatform('desktop'))
     storageCheck().then(setStorage, () => setStorage(null))
+  }, [])
+
+  // Coming back from Settings is the moment the grant can have happened.
+  useEffect(() => {
+    const recheck = () => {
+      if (document.visibilityState !== 'visible') return
+      void storageCheck().then(setStorage, () => setStorage(null))
+    }
+    document.addEventListener('visibilitychange', recheck)
+    return () => document.removeEventListener('visibilitychange', recheck)
   }, [])
 
   // Derived while rendering: the folder is shown before it is created, so it
@@ -226,10 +238,28 @@ export function AccountsScreen({ onOpen, onSession, onBack }: Props) {
             </ol>
             <p className="muted small">{storage.reason}</p>
             <div className="toolbar">
-              <button type="button" onClick={() => void storageCheck().then(setStorage, () => setStorage(null))}>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenedSettings(true)
+                  void openStorageSettings().catch((caught) => setError(String(caught)))
+                }}
+              >
+                Open settings
+              </button>
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => void storageCheck().then(setStorage, () => setStorage(null))}
+              >
                 Check again
               </button>
             </div>
+            {openedSettings && (
+              <p className="muted small">
+                Turn Vault on in that list, then come back. This screen re-checks by itself.
+              </p>
+            )}
           </div>
         )}
 

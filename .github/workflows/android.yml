@@ -106,6 +106,16 @@ jobs:
         if: steps.project.outputs.cache-hit != 'true'
         run: npx tauri android init --ci
 
+      # The Kotlin half of the storage-access plugin. It lives in the repo, but
+      # Android only sees what is inside the generated project, so it is copied
+      # in here. Idempotent, so a restored project cache is fine.
+      - name: Add the storage access plugin
+        run: |
+          DEST=src-tauri/gen/android/app/src/main/java/app/vault/encrypted
+          mkdir -p "$DEST"
+          cp src-tauri/android/StorageAccessPlugin.kt "$DEST/StorageAccessPlugin.kt"
+          head -3 "$DEST/StorageAccessPlugin.kt"
+
       # All files access is what lets the vault live in /storage/emulated/0/Vault,
       # which survives clearing app data and uninstalling. This build is
       # sideloaded, so the Play Store policy on this permission does not apply.

@@ -1,5 +1,6 @@
 mod expose;
 mod serve;
+mod storage_access;
 mod vault_fs;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -7,6 +8,7 @@ pub fn run() {
   tauri::Builder::default()
     .manage(serve::ServeManager::default())
     .plugin(tauri_plugin_http::init())
+    .plugin(storage_access::init())
     .setup(|app| {
       if cfg!(debug_assertions) {
         app.handle().plugin(
@@ -34,6 +36,7 @@ pub fn run() {
       vault_fs::pick_folder,
       vault_fs::platform_kind,
       vault_fs::storage_check,
+      storage_access::open_storage_settings,
       serve::serve_start,
       serve::serve_stop,
       serve::serve_status,
