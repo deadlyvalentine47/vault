@@ -1,5 +1,5 @@
 import { bytesToHex, concatBytes, randomBytes, utf8ToBytes } from '@noble/hashes/utils.js'
-import { fromUtf8 } from './bytes'
+import { fromUtf8, toBase64 } from './bytes'
 import {
   chunkLayout,
   decryptChunk,
@@ -10,6 +10,29 @@ import {
   DEFAULT_CHUNK_SIZE,
   HEADER_BYTES,
 } from './format'
+import {
+  deriveShareKey,
+  newShareId,
+  newShareSalt,
+  newShareToken,
+  openRecord,
+  sealManifest,
+  sealRecord,
+  shareManifestPath,
+  shareRecordPath,
+  shareAccessPath,
+  SHARE_DIR,
+  SHARE_FORMAT_VERSION,
+  tokenHash,
+  unwrapFileKey,
+  wrapFileKey,
+  wrapShareKeyForOwner,
+  type ShareAccess,
+  type ShareManifest,
+  type SharePermissions,
+  type ShareRecord,
+  type SharedFile,
+} from './share-link'
 import { blobPath, VAULT_INDEX_FILE, VAULT_META_FILE, type VaultStorage } from './storage'
 import {
   createVault,
@@ -196,6 +219,146 @@ export class VaultSession {
     await this.saveIndex()
   }
 
+  // --- shares -------------------------------------------------------------
+
+  // A folder in scope means its files and its subfolders' files, expanded
+  // once. Later additions to the vault do not silently join an existing share.
+  private scopeFiles(folderIds: string[], fileIds: string[]): VaultEntry[] {
+    const wanted = new Set(fileIds)
+    const queue = [...folderIds]
+    const seen = new Set<string>()
+    while (queue.length > 0) {
+      const folderId = queue.pop()!
+      if (seen.has(folderId)) continue
+      seen.add(folderId)
+      for (const entry of this.entriesIn(folderId)) wanted.add(entry.id)
+      for (const child of this.foldersIn(folderId)) queue.push(child.id)
+    }
+    return this.entries().filter((entry) => wanted.has(entry.id))
+  }
+
+  async createShare(input: {
+    name: string
+    password: string
+    permissions: SharePermissions
+    expiresAt: number | null
+    folderIds?: string[]
+    fileIds?: string[]
+    params?: import('./crypto').ScryptParams
+  }): Promise<ShareRecord> {
+    const id = newShareId()
+    const salt = newShareSalt()
+    const shareKey = await deriveShareKey(input.password, salt, id, input.params)
+    const folderIds = input.folderIds ?? []
+    const fileIds = input.fileIds ?? []
+    const entries = this.scopeFiles(folderIds, fileIds)
+    if (entries.length === 0) throw new Error('a share needs at least one file')
+
+    // Each file's key is unwrapped with the vault key and re-wrapped under the
+    // share key, so the guest can open exactly these files and no others.
+    const files: SharedFile[] = []
+    for (const entry of entries) {
+      const fileKey = await this.fileKeyOf(entry.id)
+      files.push({
+        id: entry.id,
+        name: entry.name,
+        mime: entry.mime,
+        size: entry.size,
+        key: await wrapFileKey(shareKey, id, entry.id, fileKey),
+      })
+    }
+
+    const manifest: ShareManifest = {
+      version: SHARE_FORMAT_VERSION,
+      shareId: id,
+      name: input.name,
+      permissions: input.permissions,
+      files,
+    }
+    const token = newShareToken()
+    const record: ShareRecord = {
+      version: SHARE_FORMAT_VERSION,
+      id,
+      name: input.name,
+      permissions: input.permissions,
+      createdAt: Date.now(),
+      expiresAt: input.expiresAt,
+      scope: { folders: folderIds, files: fileIds },
+      salt: toBase64(salt),
+      token,
+      keyEnvelope: await wrapShareKeyForOwner(shareKey, this.key, id),
+    }
+    // The server cannot decrypt anything, so it gets a descriptor with a
+    // token hash rather than the token, and the file ids it may serve.
+    const access: ShareAccess = {
+      version: SHARE_FORMAT_VERSION,
+      id,
+      tokenHash: tokenHash(token),
+      expiresAt: input.expiresAt,
+      permissions: input.permissions,
+      files: files.map((entry) => entry.id),
+    }
+
+    await this.storage.write(shareManifestPath(id), await sealManifest(manifest, shareKey))
+    await this.storage.write(shareRecordPath(id), await sealRecord(record, this.key))
+    await this.storage.write(
+      shareAccessPath(id),
+      utf8ToBytes(JSON.stringify(access, null, 2)),
+    )
+    return record
+  }
+
+  async getShare(id: string): Promise<ShareRecord | null> {
+    try {
+      return await openRecord(await this.storage.read(shareRecordPath(id)), this.key, id)
+    } catch {
+      return null
+    }
+  }
+
+  async listShares(): Promise<ShareRecord[]> {
+    let names: string[]
+    try {
+      names = await this.storage.list(SHARE_DIR)
+    } catch {
+      return []
+    }
+    const records: ShareRecord[] = []
+    for (const name of names) {
+      if (!name.endsWith('.meta')) continue
+      const record = await this.getShare(name.slice(0, -'.meta'.length))
+      if (record) records.push(record)
+    }
+    return records.sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  // The encrypted manifest, exactly as the server hands it to a guest.
+  async shareManifest(id: string): Promise<Uint8Array> {
+    return this.storage.read(shareManifestPath(id))
+  }
+
+  async deleteShare(id: string): Promise<void> {
+    await this.storage.delete(shareAccessPath(id)).catch(() => undefined)
+    await this.storage.delete(shareManifestPath(id)).catch(() => undefined)
+    await this.storage.delete(shareRecordPath(id)).catch(() => undefined)
+  }
+
+  // Regenerating makes a brand new share with the same scope, so every old
+  // link stops existing rather than depending on a token check.
+  async regenerateShare(id: string, password: string): Promise<ShareRecord> {
+    const existing = await this.getShare(id)
+    if (!existing) throw new Error(`no such share: ${id}`)
+    await this.deleteShare(id)
+    return this.createShare({
+      name: existing.name,
+      password,
+      permissions: existing.permissions,
+      expiresAt: existing.expiresAt,
+      folderIds: existing.scope.folders,
+      fileIds: existing.scope.files,
+    })
+  }
+
   // Every version of the chain that contains this entry, oldest first.
   history(id: string): VaultEntry[] {
     const byId = new Map(this.index.entries.map((entry) => [entry.id, entry]))
@@ -266,42 +429,14 @@ export class VaultSession {
   async readRange(id: string, offset: number, length: number): Promise<Uint8Array> {
     const entry = this.index.entries.find((candidate) => candidate.id === id)
     if (!entry) throw new Error(`no such entry: ${id}`)
-    if (!Number.isInteger(offset) || offset < 0) throw new Error('offset must be a positive integer')
-    if (!Number.isInteger(length) || length < 0) throw new Error('length must be a positive integer')
+    return readSharedRange(this.storage, id, await this.fileKeyOf(id), offset, length)
+  }
 
-    const path = blobPath(id)
-    const header = parseHeader(await this.storage.readRange(path, 0, HEADER_BYTES))
-    if (offset >= header.plaintextSize || length === 0) return new Uint8Array(0)
-
-    const end = Math.min(offset + length, header.plaintextSize)
-    const fileKey = await openFileKey(header, this.key)
-    const layout = chunkLayout(header)
-    const out = new Uint8Array(end - offset)
-
-    const first = Math.floor(offset / header.chunkSize)
-    const last = Math.floor((end - 1) / header.chunkSize)
-    for (let index = first; index <= last; index++) {
-      const cipher = await this.storage.readRange(
-        path,
-        HEADER_BYTES + layout[index].start,
-        layout[index].length,
-      )
-      const plain = await decryptChunk(
-        {
-          fileId: header.fileId,
-          nonceBase: header.nonceBase,
-          fileKey,
-          index,
-          totalSize: header.plaintextSize,
-        },
-        cipher,
-      )
-      const chunkStart = index * header.chunkSize
-      const from = Math.max(offset, chunkStart) - chunkStart
-      const to = Math.min(end, chunkStart + plain.length) - chunkStart
-      out.set(plain.subarray(from, to), chunkStart + from - offset)
-    }
-    return out
+  // The file key of one blob, unwrapped with the vault key. A share hands the
+  // same key to a guest, wrapped under that share's key instead.
+  private async fileKeyOf(id: string): Promise<Uint8Array> {
+    const header = parseHeader(await this.storage.readRange(blobPath(id), 0, HEADER_BYTES))
+    return openFileKey(header, this.key)
   }
 
   async removeFile(id: string): Promise<void> {
@@ -341,4 +476,69 @@ export class VaultSession {
   private async saveIndex(): Promise<void> {
     await this.storage.write(VAULT_INDEX_FILE, await encryptIndex(this.index, this.key))
   }
+}
+
+// Random access into a blob's plaintext, given the file key. The owner gets
+// that key by unwrapping it with the vault key; a share guest gets the same
+// key wrapped under the share key instead. Both read through here, so there
+// is one decryption path and the share reader cannot drift from the owner one.
+export async function readSharedRange(
+  storage: VaultStorage,
+  fileId: string,
+  fileKey: Uint8Array,
+  offset: number,
+  length: number,
+): Promise<Uint8Array> {
+  if (!Number.isInteger(offset) || offset < 0) throw new Error('offset must be a positive integer')
+  if (!Number.isInteger(length) || length < 0) throw new Error('length must be a positive integer')
+
+  const path = blobPath(fileId)
+  const header = parseHeader(await storage.readRange(path, 0, HEADER_BYTES))
+  if (offset >= header.plaintextSize || length === 0) return new Uint8Array(0)
+
+  const end = Math.min(offset + length, header.plaintextSize)
+  const layout = chunkLayout(header)
+  const out = new Uint8Array(end - offset)
+
+  const first = Math.floor(offset / header.chunkSize)
+  const last = Math.floor((end - 1) / header.chunkSize)
+  for (let index = first; index <= last; index++) {
+    const cipher = await storage.readRange(
+      path,
+      HEADER_BYTES + layout[index].start,
+      layout[index].length,
+    )
+    const plain = await decryptChunk(
+      {
+        fileId: header.fileId,
+        nonceBase: header.nonceBase,
+        fileKey,
+        index,
+        totalSize: header.plaintextSize,
+      },
+      cipher,
+    )
+    const chunkStart = index * header.chunkSize
+    const from = Math.max(offset, chunkStart) - chunkStart
+    const to = Math.min(end, chunkStart + plain.length) - chunkStart
+    out.set(plain.subarray(from, to), chunkStart + from - offset)
+  }
+  return out
+}
+
+// The guest side of a share: unwrap one file's key with the share key, then
+// read through the same range reader the owner uses. Nothing here can reach a
+// file that is not in the manifest.
+export async function readSharedFile(
+  storage: VaultStorage,
+  manifest: ShareManifest,
+  shareKey: Uint8Array,
+  fileId: string,
+  offset: number,
+  length: number,
+): Promise<Uint8Array> {
+  const file = manifest.files.find((candidate) => candidate.id === fileId)
+  if (!file) throw new Error('that file is not part of this share')
+  const fileKey = await unwrapFileKey(shareKey, manifest.shareId, fileId, file.key)
+  return readSharedRange(storage, fileId, fileKey, offset, length)
 }
