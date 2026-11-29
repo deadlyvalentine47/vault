@@ -247,9 +247,10 @@ export function AccountsScreen({ onOpen, onSession, onBack }: Props) {
                 : `The vault will live in ${folder}.`}
             </p>
             <p className="muted small">
-              On Android and iOS the default folder is inside the app’s private storage. Clearing
-              the app’s data, or uninstalling it, deletes that folder. Pick a folder in Documents
-              if the vault has to survive that.
+              By default the vault lives in <code>Documents/Vault</code>, a folder you can see and
+              back up; on Android it is <code>/storage/emulated/0/Vault</code>, which needs All
+              files access. On iOS the app’s Documents folder is the closest there is, and iOS still
+              deletes it with the app unless the folder is in iCloud Drive.
             </p>
             <p className="muted small">
               The account name is part of the key derivation: the same password under a different

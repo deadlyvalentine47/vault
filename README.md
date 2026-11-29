@@ -218,13 +218,29 @@ npm run lint
 cd src-tauri && cargo test    16 tests
 ```
 
-The vault lives in `~/.local/share/app.vault.encrypted/vault/` on Linux by
-default (`app_data_dir()` plus `vault`), i.e. `vault.json`, `index.enc` and
-`blobs/`. Settings can point it at any absolute path; that choice is stored in
-`~/.config/app.vault.encrypted/vault-path` and is not part of the vault.
+## Where the vault lives
 
-Uninstalling the app deletes the default folder, so export or copy the vault
-first.
+New accounts default to a folder you can see and back up, not one buried in
+app storage:
+
+| Platform | Default |
+| --- | --- |
+| Linux, macOS, Windows | `~/Documents/Vault/<account>` |
+| Android | `/storage/emulated/0/Vault/<account>` (needs All files access) |
+| iOS | the app's `Documents/Vault/<account>` |
+
+Any absolute path can be used instead; the choice is per device in
+`~/.config/app.vault.encrypted/vault-path` (or the platform equivalent) and is
+not part of the vault. Before a location is accepted the app creates it and
+tests that it is writable, so a permission problem shows up at that moment
+rather than mid-import.
+
+**What survives uninstalling.** On desktop and Android, yes: the default lives
+outside the app and stays. Android needs All files access for that, which the
+APK declares; without the grant the folder is not writable and the app says so.
+On **iOS this is not achievable in-app**: the app's Documents folder is deleted
+with the app, so keeping a vault across a reinstall needs iCloud Drive or
+copying it out.
 
 ### Notes for the mobile builds
 

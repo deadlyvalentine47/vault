@@ -68,6 +68,19 @@ jobs:
       - name: Generate the Android project
         run: npx tauri android init --ci
 
+      # All files access is what lets the vault live in /storage/emulated/0/Vault,
+      # which survives clearing app data and uninstalling. This build is
+      # sideloaded, so the Play Store policy on this permission does not apply.
+      - name: Grant external storage in the manifest
+        run: |
+          MANIFEST=src-tauri/gen/android/app/src/main/AndroidManifest.xml
+          test -f "$MANIFEST"
+          if ! grep -q MANAGE_EXTERNAL_STORAGE "$MANIFEST"; then
+            sed -i 's#</manifest>#  <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />\n  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n</manifest>#' "$MANIFEST"
+            sed -i '0,/<application /s#<application #<application android:requestLegacyExternalStorage="true" #' "$MANIFEST"
+          fi
+          grep -E 'MANAGE_EXTERNAL_STORAGE|requestLegacyExternalStorage' "$MANIFEST"
+
       - name: Check for signing secrets
         id: signing
         env:

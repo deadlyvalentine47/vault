@@ -98,16 +98,32 @@ pub fn config_write(app: AppHandle, name: String, value: String) -> Result<(), S
   std::fs::rename(&temp, &path).map_err(|e| e.to_string())
 }
 
-// The folder new accounts live under, so the client can show the resolved
-// path while a name is being typed.
+// Where a vault lives by default: a folder the user can see and that survives
+// uninstalling the app. On desktop that is Documents/Vault. On Android it is
+// /storage/emulated/0/Vault, which needs All files access. On iOS the app's
+// Documents folder is the closest there is, and iOS still deletes it with the
+// app unless it lives in iCloud Drive.
+fn default_vault_root(app: &AppHandle) -> Result<PathBuf, String> {
+  #[cfg(target_os = "android")]
+  {
+    let _ = app;
+    return Ok(PathBuf::from("/storage/emulated/0/Vault"));
+  }
+
+  #[cfg(not(target_os = "android"))]
+  {
+    let documents = app
+      .path()
+      .document_dir()
+      .or_else(|_| app.path().home_dir())
+      .map_err(|e| e.to_string())?;
+    Ok(documents.join("Vault"))
+  }
+}
+
 #[tauri::command]
 pub fn account_root(app: AppHandle) -> Result<String, String> {
-  let dir = app
-    .path()
-    .app_data_dir()
-    .map_err(|e| e.to_string())?
-    .join("accounts");
-  Ok(dir.to_string_lossy().to_string())
+  Ok(default_vault_root(&app)?.to_string_lossy().to_string())
 }
 
 // A stable folder for a new account, derived from its name.
@@ -127,12 +143,7 @@ pub fn default_account_path(app: AppHandle, name: String) -> Result<String, Stri
   if slug.is_empty() {
     return Err("the account name needs at least one letter or number".into());
   }
-  let dir = app
-    .path()
-    .app_data_dir()
-    .map_err(|e| e.to_string())?
-    .join("accounts")
-    .join(slug);
+  let dir = default_vault_root(&app)?.join(slug);
   Ok(dir.to_string_lossy().to_string())
 }
 
@@ -143,8 +154,16 @@ fn prepare_root(path: &str) -> Result<PathBuf, String> {
   if !candidate.is_absolute() {
     return Err("give an absolute path".into());
   }
-  std::fs::create_dir_all(&candidate).map_err(|e| e.to_string())?;
-  candidate.canonicalize().map_err(|e| e.to_string())
+  std::fs::create_dir_all(&candidate)
+    .map_err(|e| format!("could not create {}: {e}", candidate.display()))?;
+  let canonical = candidate.canonicalize().map_err(|e| e.to_string())?;
+  // Prove the folder really accepts writes, rather than finding out later
+  // with a half-created vault.
+  let probe = canonical.join(".vault-write-test");
+  std::fs::write(&probe, b"ok")
+    .map_err(|e| format!("{} is not writable: {e}", canonical.display()))?;
+  let _ = std::fs::remove_file(&probe);
+  Ok(canonical)
 }
 
 #[tauri::command]
