@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { aeadBackendName } from '../vault/crypto'
+import { getVaultLocation, setVaultLocation } from '../vault/location'
 import type { VaultSession } from '../vault/session'
+import { copyText, sharingStatus, startSharing, stopSharing, type ServeInfo } from '../vault/share'
 
 interface Props {
   session: VaultSession
@@ -15,10 +17,58 @@ export function SettingsScreen({ session, onBack, onLock }: Props) {
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [location, setLocation] = useState<string | null>(null)
+  const [target, setTarget] = useState('')
+  const [moving, setMoving] = useState(false)
+  const [share, setShare] = useState<ServeInfo | null>(null)
+  const [sharing, setSharing] = useState(false)
+  const [shareError, setShareError] = useState('')
 
   useEffect(() => {
     session.usedBytes().then(setUsed, () => setUsed(null))
   }, [session])
+
+  useEffect(() => {
+    getVaultLocation().then(setLocation, () => setLocation(null))
+    sharingStatus().then(
+      (info) => setShare(info),
+      () => setShare(null),
+    )
+  }, [])
+
+  async function toggleSharing() {
+    setShareError('')
+    setSharing(true)
+    try {
+      if (share) {
+        await stopSharing()
+        setShare(null)
+      } else {
+        setShare(await startSharing())
+      }
+    } catch (caught) {
+      setShareError(String(caught))
+    } finally {
+      setSharing(false)
+    }
+  }
+
+  async function move(event: FormEvent) {
+    event.preventDefault()
+    setError('')
+    setNotice('')
+    setMoving(true)
+    try {
+      const moved = await setVaultLocation(target)
+      setLocation(moved)
+      setTarget('')
+      setNotice(`Vault location changed to ${moved}. Reloading…`)
+      setTimeout(() => window.location.reload(), 1200)
+    } catch (caught) {
+      setError(String(caught))
+      setMoving(false)
+    }
+  }
 
   async function changePassword(event: FormEvent) {
     event.preventDefault()
@@ -95,6 +145,84 @@ export function SettingsScreen({ session, onBack, onLock }: Props) {
             {busy ? 'Working…' : 'Change password'}
           </button>
         </form>
+      </section>
+
+      <section className="card">
+        <h2>Where the vault lives</h2>
+        <p className="muted">
+          The vault is a folder. Copy it to another device and point the app at it there — that
+          device then holds the vault. Nothing inside it is tied to this machine.
+        </p>
+        <dl className="facts">
+          <dt>Current location</dt>
+          <dd>{location ?? 'This site’s storage (fixed)'}</dd>
+        </dl>
+
+        {location !== null ? (
+          <form onSubmit={move}>
+            <label>
+              Move to another folder (absolute path)
+              <input
+                type="text"
+                value={target}
+                spellCheck={false}
+                placeholder="/mnt/storage/vault"
+                onChange={(event) => setTarget(event.target.value)}
+              />
+            </label>
+            <button type="submit" disabled={moving || target.trim() === ''}>
+              {moving ? 'Moving…' : 'Use this folder'}
+            </button>
+          </form>
+        ) : (
+          <p className="muted">
+            In the browser the vault lives in this site’s storage and cannot be moved. The desktop
+            and mobile builds use a folder.
+          </p>
+        )}
+      </section>
+
+      <section className="card">
+        <h2>Share on the network</h2>
+        <p className="muted">
+          Only the encrypted vault is served — never plaintext and never the key. Open the Vault
+          app on the other device, point it at the address below, and enter the master password
+          there. The share stops when you lock the vault.
+        </p>
+
+        {shareError && <p className="error">{shareError}</p>}
+
+        {share ? (
+          <>
+            <ul className="addresses">
+              {share.addresses.map((address) => (
+                <li key={address}>
+                  <a href={address} target="_blank" rel="noreferrer">
+                    {address}
+                  </a>
+                </li>
+              ))}
+            </ul>
+            <dl className="facts">
+              <dt>Token</dt>
+              <dd>
+                <code>{share.token}</code>{' '}
+                <button type="button" className="ghost" onClick={() => void copyText(share.token)}>
+                  Copy
+                </button>
+              </dd>
+            </dl>
+            <button type="button" className="ghost" onClick={() => void toggleSharing()} disabled={sharing}>
+              {sharing ? 'Stopping…' : 'Stop sharing'}
+            </button>
+          </>
+        ) : location !== null ? (
+          <button type="button" onClick={() => void toggleSharing()} disabled={sharing}>
+            {sharing ? 'Starting…' : 'Start sharing'}
+          </button>
+        ) : (
+          <p className="muted">Sharing needs the desktop or mobile app.</p>
+        )}
       </section>
 
       <section className="card">

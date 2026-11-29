@@ -2,6 +2,7 @@ import { useRef, useState, type DragEvent } from 'react'
 import { asBufferSource } from '../vault/bytes'
 import type { VaultSession } from '../vault/session'
 import type { VaultEntry } from '../vault/vault'
+import { ViewerScreen } from './ViewerScreen'
 
 interface Props {
   session: VaultSession
@@ -26,7 +27,26 @@ export function FilesScreen({ session, onSettings, onLock }: Props) {
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [dragging, setDragging] = useState(false)
+  const [open, setOpen] = useState<VaultEntry | null>(null)
   const picker = useRef<HTMLInputElement>(null)
+
+  if (open) {
+    return (
+      <ViewerScreen
+        key={open.id}
+        session={session}
+        entry={open}
+        onClose={() => {
+          setOpen(null)
+          setEntries(session.entries())
+        }}
+        onSaved={() => {
+          setOpen(null)
+          setEntries(session.entries())
+        }}
+      />
+    )
+  }
 
   async function importFiles(files: File[]) {
     if (files.length === 0) return
@@ -128,7 +148,9 @@ export function FilesScreen({ session, onSettings, onLock }: Props) {
         <ul className="files">
           {entries.map((entry) => (
             <li key={entry.id}>
-              <span className="name">{entry.name}</span>
+              <button type="button" className="name" onClick={() => setOpen(entry)}>
+                {entry.name}
+              </button>
               <span className="meta">
                 {formatSize(entry.size)} · {new Date(entry.mtime).toLocaleDateString()}
               </span>

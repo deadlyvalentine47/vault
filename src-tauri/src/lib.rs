@@ -1,8 +1,10 @@
+mod serve;
 mod vault_fs;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   tauri::Builder::default()
+    .manage(serve::ServeManager::default())
     .setup(|app| {
       if cfg!(debug_assertions) {
         app.handle().plugin(
@@ -21,6 +23,11 @@ pub fn run() {
       vault_fs::delete_blob,
       vault_fs::stat_blob,
       vault_fs::free_space,
+      vault_fs::vault_location,
+      vault_fs::set_vault_location,
+      serve::serve_start,
+      serve::serve_stop,
+      serve::serve_status,
     ])
     .run(tauri::generate_context!())
     .expect("error while running tauri application");

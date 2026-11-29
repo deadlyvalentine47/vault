@@ -1,0 +1,18 @@
+import { inTauri } from './storage-factory'
+
+// Which folder the vault lives in is a per-device choice, stored by Rust next
+// to the app's config. It is not part of the vault, so copying the folder to
+// another machine and pointing the app at it moves everything.
+export async function getVaultLocation(): Promise<string | null> {
+  if (!inTauri()) return null
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<string>('vault_location')
+}
+
+export async function setVaultLocation(path: string): Promise<string> {
+  if (!inTauri()) {
+    throw new Error('In the browser the vault lives in this site’s storage and cannot be moved.')
+  }
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<string>('set_vault_location', { path })
+}

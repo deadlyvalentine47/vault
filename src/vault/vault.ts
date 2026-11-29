@@ -32,6 +32,9 @@ export interface VaultEntry {
   mime: string
   chunkSize: number
   chunkCount: number
+  // Set when this entry is an edit of another one. The original is never
+  // modified or deleted, so an edit is always reversible.
+  replaces?: string
 }
 
 export interface VaultIndex {

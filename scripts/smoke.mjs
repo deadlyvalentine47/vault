@@ -63,6 +63,62 @@ try {
   if (listed !== 'secret.txt') failures.push(`expected secret.txt in the list, got ${listed}`)
   console.log('encrypted secret.txt into the vault')
 
+  // --- the viewer decrypts and renders it ---
+  await page.click('.files li .name')
+  await page.waitForSelector('.viewer-body pre', { timeout: 20000 })
+  const previewed = await page.$eval('.viewer-body pre', (element) => element.textContent)
+  if (previewed !== CONTENT) failures.push(`viewer showed ${JSON.stringify(previewed)}`)
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('.dropzone', { timeout: 20000 })
+  console.log('opened secret.txt in the viewer and closed it')
+
+  // --- edit it, save as a new version, then revert ---
+  async function clickButton(label) {
+    const buttons = await page.$$('button')
+    for (const button of buttons) {
+      const text = await button.evaluate((element) => element.textContent?.trim())
+      if (text === label) {
+        await button.click()
+        return
+      }
+    }
+    throw new Error(`no button labelled ${label}`)
+  }
+
+  await page.click('.files li .name')
+  await page.waitForSelector('.viewer-body pre', { timeout: 20000 })
+  await clickButton('Edit')
+  await page.waitForSelector('textarea.editor', { timeout: 20000 })
+  await page.$eval('textarea.editor', (element) => {
+    element.focus()
+    element.setSelectionRange(element.value.length, element.value.length)
+  })
+  await page.keyboard.type(' EDITED')
+  await clickButton('Save as new version')
+
+  await page.waitForSelector('.dropzone', { timeout: 20000 })
+  await page.waitForFunction(() => document.querySelectorAll('.files li').length === 1, {
+    timeout: 20000,
+  })
+  await page.click('.files li .name')
+  await page.waitForSelector('.viewer-body pre', { timeout: 20000 })
+  const afterEdit = await page.$eval('.viewer-body pre', (element) => element.textContent)
+  if (afterEdit !== `${CONTENT} EDITED`) failures.push(`after edit the viewer showed ${JSON.stringify(afterEdit)}`)
+  console.log('edited, saved as a new version')
+
+  await clickButton('Revert')
+  await page.waitForSelector('.dropzone', { timeout: 20000 })
+  await page.waitForFunction(() => document.querySelectorAll('.files li').length === 1, {
+    timeout: 20000,
+  })
+  await page.click('.files li .name')
+  await page.waitForSelector('.viewer-body pre', { timeout: 20000 })
+  const afterRevert = await page.$eval('.viewer-body pre', (element) => element.textContent)
+  if (afterRevert !== CONTENT) failures.push(`after revert the viewer showed ${JSON.stringify(afterRevert)}`)
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('.dropzone', { timeout: 20000 })
+  console.log('reverted to the original')
+
   // --- the plaintext must not be sitting in the page or in storage ---
   const leaked = await page.evaluate(async (marker) => {
     const root = await navigator.storage.getDirectory()

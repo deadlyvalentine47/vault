@@ -32,6 +32,8 @@ export interface AddFileInput {
   // The chunk size is recorded in the blob header, so it is part of the file,
   // not a setting. It defaults to 4 MiB.
   chunkSize?: number
+  // Set by replaceFile: this entry is a new version of an existing one.
+  replaces?: string
 }
 
 // An unlocked vault: the key lives in memory, everything on disk is
@@ -64,8 +66,49 @@ export class VaultSession {
     return new VaultSession(storage, meta, key, index)
   }
 
+  // The current version of every file: an entry that has been superseded by
+  // an edit is left out, but stays in the index and on disk.
   entries(): VaultEntry[] {
-    return [...this.index.entries]
+    const superseded = new Set(
+      this.index.entries.map((entry) => entry.replaces).filter((id): id is string => Boolean(id)),
+    )
+    return this.index.entries
+      .filter((entry) => !superseded.has(entry.id))
+      .map((entry) => ({ ...entry }))
+  }
+
+  // Every version of the chain that contains this entry, oldest first.
+  history(id: string): VaultEntry[] {
+    const byId = new Map(this.index.entries.map((entry) => [entry.id, entry]))
+    let root = byId.get(id)
+    if (!root) return []
+    while (root.replaces && byId.has(root.replaces)) root = byId.get(root.replaces)!
+
+    const chain: VaultEntry[] = []
+    let cursor: VaultEntry | undefined = root
+    while (cursor) {
+      chain.push({ ...cursor })
+      const currentId: string = cursor.id
+      cursor = this.index.entries.find((entry) => entry.replaces === currentId)
+    }
+    return chain
+  }
+
+  // An edit never overwrites: it stores a new encrypted entry that points at
+  // the one it replaces. Reverting is deleting the new entry.
+  async replaceFile(
+    id: string,
+    input: { data: Uint8Array; mime?: string; name?: string },
+  ): Promise<VaultEntry> {
+    const original = this.index.entries.find((candidate) => candidate.id === id)
+    if (!original) throw new Error(`no such entry: ${id}`)
+    return this.addFile({
+      name: input.name ?? original.name,
+      mime: input.mime ?? original.mime,
+      data: input.data,
+      mtime: Date.now(),
+      replaces: id,
+    })
   }
 
   async addFile(input: AddFileInput): Promise<VaultEntry> {
@@ -82,6 +125,7 @@ export class VaultSession {
       mime: input.mime,
       chunkSize,
       chunkCount: chunks.length,
+      ...(input.replaces ? { replaces: input.replaces } : {}),
     }
     this.index.entries.push(entry)
     await this.saveIndex()

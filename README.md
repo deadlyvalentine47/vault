@@ -151,25 +151,65 @@ src-tauri/src/
   vault_fs.rs       the six filesystem commands, path-confined
 ```
 
+## Using it
+
+**View and play.** Click a file to open it. Images, video, audio, PDF and text all preview in
+place, decrypted into memory and revoked when you close the viewer. There is no preview for other
+kinds of file; export them instead. The preview limit is 256 MB, because the whole file has to fit
+in memory.
+
+**Edit.** Text files open in an editor. Images get rotate left and right. Saving never overwrites:
+it writes a new encrypted entry that points at the one it replaces, so **Revert** always brings the
+previous version back. Every version stays on disk.
+
+**Move the vault.** The vault is a folder. Settings → *Where the vault lives* shows the current
+folder and lets you point the app at another one; copying that folder to another device and pointing
+the app at it there is the whole transfer story. The choice is stored per device, next to the app's
+config, and is not part of the vault.
+
+**Share on the network.** Settings → *Share on the network* starts a small HTTP server bound to
+`0.0.0.0` on a random port. It serves **only the encrypted vault** — no plaintext and no key ever
+crosses that boundary. Requests need a token generated for that session, and the server stops when
+you lock the vault. Range requests work, so a client can stream a large file instead of downloading
+it whole.
+
+```
+GET /                          a short explanation page
+GET /v/vault.json?token=…      the public vault metadata
+GET /v/<path>?token=…          any vault file, with Range support
+```
+
 ## Status
 
 Done: the crypto core, the vault format, the session layer, the storage
-interface with three backends, the Rust filesystem commands, and the app UI
-(unlock, import, export, delete, settings, change password).
+interface with three backends, the Rust filesystem commands, range reads,
+the viewer and player, editing with a version chain, a movable vault location,
+and the LAN share server.
 
-Not done: the CI pipelines, multi-device support, and the headless daemon for
-the SSH workflow. See `~/.commandcode/plans/encrypted-vault.md`.
+Not done: the client that connects to a LAN share, the CI pipelines, mobile
+packaging, and multi-device merge. See `~/.commandcode/plans/encrypted-vault.md`.
 
-The Rust side compiles and the native app runs. Everything passes:
+Everything passes:
 
 ```
-npm test        28 tests, all passing
+npm test        44 tests
 npm run smoke   the real app in a browser, end to end
 npm run build   typecheck + production build
 npm run lint
-cd src-tauri && cargo test    6 path-confinement tests
+cd src-tauri && cargo test    16 tests
 ```
 
-The vault lives in `~/.local/share/app.vault.encrypted/vault/` on Linux
-(`app_data_dir()` plus `vault`), i.e. `vault.json`, `index.enc` and
-`blobs/`. Delete that directory to start over.
+The vault lives in `~/.local/share/app.vault.encrypted/vault/` on Linux by
+default (`app_data_dir()` plus `vault`), i.e. `vault.json`, `index.enc` and
+`blobs/`. Settings can point it at any absolute path; that choice is stored in
+`~/.config/app.vault.encrypted/vault-path` and is not part of the vault.
+
+Uninstalling the app deletes the default folder, so export or copy the vault
+first.
+
+### Notes for the mobile builds
+
+A listening socket needs the Android `INTERNET` permission, so the mobile
+manifest cannot drop it the way the first plan assumed. Outbound requests are
+still blocked by the CSP and there is no outbound code. `allowBackup` stays
+false and the iOS vault folder needs `NSURLIsExcludedFromBackupKey`.

@@ -3,6 +3,7 @@ import { FilesScreen } from './screens/FilesScreen'
 import { SettingsScreen } from './screens/SettingsScreen'
 import { UnlockScreen } from './screens/UnlockScreen'
 import { VaultSession } from './vault/session'
+import { stopSharing } from './vault/share'
 import type { VaultStorage } from './vault/storage'
 import { createStorage } from './vault/storage-factory'
 
@@ -23,6 +24,7 @@ export default function App() {
   if (!session) return <UnlockScreen storage={storage} onUnlock={setSession} />
 
   const lock = () => {
+    void stopSharing().catch(() => undefined)
     session.lock()
     setSession(null)
   }

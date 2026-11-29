@@ -5,11 +5,73 @@ use tauri::{AppHandle, Manager};
 
 static WRITE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+// The vault is a folder, and which folder is a per-device choice stored next
+// to the app's config. Copying the folder to another machine and pointing the
+// app at it is the whole transfer story.
+fn location_file(app: &AppHandle) -> Result<PathBuf, String> {
+  let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+  std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+  Ok(dir.join("vault-path"))
+}
+
+// A missing or empty pointer file means the default location.
+fn read_pointer(pointer: &Path, fallback: PathBuf) -> PathBuf {
+  match std::fs::read_to_string(pointer) {
+    Ok(text) if !text.trim().is_empty() => PathBuf::from(text.trim()),
+    _ => fallback,
+  }
+}
+
+fn configured_root(app: &AppHandle) -> Result<PathBuf, String> {
+  let fallback = app
+    .path()
+    .app_data_dir()
+    .map_err(|e| e.to_string())?
+    .join("vault");
+  Ok(read_pointer(&location_file(app)?, fallback))
+}
+
 fn vault_root(app: &AppHandle) -> Result<PathBuf, String> {
-  let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-  let root = dir.join("vault");
+  let root = configured_root(app)?;
   std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
   Ok(root.canonicalize().map_err(|e| e.to_string())?)
+}
+
+#[tauri::command]
+pub fn vault_location(app: AppHandle) -> Result<String, String> {
+  Ok(vault_root(&app)?.to_string_lossy().to_string())
+}
+
+// Used by the LAN server, which lives in another module.
+pub(crate) fn vault_root_for_serve(app: &AppHandle) -> Result<PathBuf, String> {
+  vault_root(app)
+}
+
+pub(crate) fn read_range_for_serve(
+  file: &mut std::fs::File,
+  offset: u64,
+  length: u64,
+) -> Result<Vec<u8>, String> {
+  read_range(file, offset, length)
+}
+
+// Deliberately takes an absolute path: the user is choosing a folder, the same
+// way a file picker would. The folder is created if it does not exist.
+fn prepare_root(path: &str) -> Result<PathBuf, String> {
+  let candidate = PathBuf::from(path.trim());
+  if !candidate.is_absolute() {
+    return Err("give an absolute path".into());
+  }
+  std::fs::create_dir_all(&candidate).map_err(|e| e.to_string())?;
+  candidate.canonicalize().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_vault_location(app: AppHandle, path: String) -> Result<String, String> {
+  let canonical = prepare_root(&path)?;
+  std::fs::write(location_file(&app)?, canonical.to_string_lossy().as_bytes())
+    .map_err(|e| e.to_string())?;
+  Ok(canonical.to_string_lossy().to_string())
 }
 
 // Lexical check: only plain names and directories are allowed, so "..",
@@ -32,7 +94,7 @@ fn lexical_join(root: &Path, relative: &str) -> Result<PathBuf, String> {
 // path is canonicalised in full, so a symlink pointing out of the vault is
 // caught. A path that does not exist yet is checked through its parent, so a
 // symlinked directory cannot be used to escape either.
-fn resolve(root: &Path, relative: &str) -> Result<PathBuf, String> {
+pub(crate) fn resolve(root: &Path, relative: &str) -> Result<PathBuf, String> {
   let full = lexical_join(root, relative)?;
   if full == root {
     return Ok(root.to_path_buf());
@@ -271,5 +333,49 @@ mod tests {
     assert!(beyond.is_empty());
 
     std::fs::remove_file(&path).ok();
+  }
+
+  #[test]
+  fn a_missing_pointer_file_means_the_default_location() {
+    let root = scratch("pointer-missing");
+    let fallback = root.join("default");
+    assert_eq!(read_pointer(&root.join("vault-path"), fallback.clone()), fallback);
+    std::fs::remove_dir_all(&root).ok();
+  }
+
+  #[test]
+  fn an_empty_pointer_file_means_the_default_location() {
+    let root = scratch("pointer-empty");
+    let pointer = root.join("vault-path");
+    std::fs::write(&pointer, b"  \n").unwrap();
+    let fallback = root.join("default");
+    assert_eq!(read_pointer(&pointer, fallback.clone()), fallback);
+    std::fs::remove_dir_all(&root).ok();
+  }
+
+  #[test]
+  fn a_pointer_file_overrides_the_default_location() {
+    let root = scratch("pointer-set");
+    let pointer = root.join("vault-path");
+    let chosen = root.join("elsewhere");
+    std::fs::create_dir_all(&chosen).unwrap();
+    std::fs::write(&pointer, chosen.to_string_lossy().as_bytes()).unwrap();
+    assert_eq!(read_pointer(&pointer, root.join("default")), chosen);
+    std::fs::remove_dir_all(&root).ok();
+  }
+
+  #[test]
+  fn prepare_root_creates_the_folder_and_rejects_relative_paths() {
+    let root = scratch("prepare");
+    let target = root.join("some").join("vault");
+
+    let prepared = prepare_root(target.to_str().unwrap()).unwrap();
+    assert!(prepared.is_dir());
+    assert_eq!(prepared, target.canonicalize().unwrap());
+
+    assert!(prepare_root("relative/vault").is_err());
+    assert!(prepare_root("").is_err());
+
+    std::fs::remove_dir_all(&root).ok();
   }
 }

@@ -110,6 +110,89 @@ describe('vault session', () => {
   })
 })
 
+describe('editing keeps every version', () => {
+  it('stores an edit as a new entry and hides the one it replaced', async () => {
+    const storage = new MemoryStorage()
+    const session = await VaultSession.create(storage, PASSWORD)
+    const original = await session.addFile({
+      name: 'notes.md',
+      mime: 'text/markdown',
+      data: new TextEncoder().encode('first'),
+    })
+
+    const edited = await session.replaceFile(original.id, {
+      data: new TextEncoder().encode('second version'),
+    })
+
+    expect(edited.id).not.toBe(original.id)
+    expect(edited.replaces).toBe(original.id)
+    expect(edited.name).toBe('notes.md')
+    expect(session.entries().map((entry) => entry.id)).toEqual([edited.id])
+  })
+
+  it('leaves the original readable on disk', async () => {
+    const storage = new MemoryStorage()
+    const session = await VaultSession.create(storage, PASSWORD)
+    const original = await session.addFile({
+      name: 'notes.md',
+      mime: 'text/markdown',
+      data: new TextEncoder().encode('first'),
+    })
+    await session.replaceFile(original.id, { data: new TextEncoder().encode('second version') })
+
+    expect(new TextDecoder().decode(await session.readFile(original.id))).toBe('first')
+  })
+
+  it('lists the whole history oldest first', async () => {
+    const storage = new MemoryStorage()
+    const session = await VaultSession.create(storage, PASSWORD)
+    const first = await session.addFile({
+      name: 'a.txt',
+      mime: 'text/plain',
+      data: new TextEncoder().encode('one'),
+    })
+    const second = await session.replaceFile(first.id, { data: new TextEncoder().encode('two') })
+
+    const chain = [first.id, second.id]
+    expect(session.history(first.id).map((entry) => entry.id)).toEqual(chain)
+    expect(session.history(second.id).map((entry) => entry.id)).toEqual(chain)
+  })
+
+  it('reverts by deleting the new version', async () => {
+    const storage = new MemoryStorage()
+    const session = await VaultSession.create(storage, PASSWORD)
+    const original = await session.addFile({
+      name: 'notes.md',
+      mime: 'text/markdown',
+      data: new TextEncoder().encode('first'),
+    })
+    const edited = await session.replaceFile(original.id, {
+      data: new TextEncoder().encode('second version'),
+    })
+
+    await session.removeFile(edited.id)
+    expect(session.entries().map((entry) => entry.id)).toEqual([original.id])
+    expect(new TextDecoder().decode(await session.readFile(original.id))).toBe('first')
+  })
+
+  it('survives a lock and unlock with the version chain intact', async () => {
+    const storage = new MemoryStorage()
+    const session = await VaultSession.create(storage, PASSWORD)
+    const original = await session.addFile({
+      name: 'notes.md',
+      mime: 'text/markdown',
+      data: new TextEncoder().encode('first'),
+    })
+    const edited = await session.replaceFile(original.id, {
+      data: new TextEncoder().encode('second version'),
+    })
+
+    const reopened = await VaultSession.unlock(storage, PASSWORD)
+    expect(reopened.entries().map((entry) => entry.id)).toEqual([edited.id])
+    expect(new TextDecoder().decode(await reopened.readFile(original.id))).toBe('first')
+  })
+})
+
 describe('range reads', () => {
   const CHUNK = 1024
 

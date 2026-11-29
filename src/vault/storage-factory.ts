@@ -6,7 +6,7 @@ import { TauriStorage } from './storage-tauri'
 // api package's isTauri() checks globalThis.isTauri instead, which only
 // exists when the app opts into withGlobalTauri — so it would report false
 // here and quietly fall back to browser storage.
-function inTauri(): boolean {
+export function inTauri(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 }
 
