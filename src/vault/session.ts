@@ -7,6 +7,7 @@ import {
   fileIdToHex,
   openFileKey,
   parseHeader,
+  sealHeader,
   DEFAULT_CHUNK_SIZE,
   HEADER_BYTES,
 } from './format'
@@ -15,6 +16,7 @@ import {
   newShareId,
   newShareSalt,
   newShareToken,
+  openManifest,
   openRecord,
   sealManifest,
   sealRecord,
@@ -25,6 +27,7 @@ import {
   SHARE_FORMAT_VERSION,
   tokenHash,
   unwrapFileKey,
+  unwrapShareKeyForOwner,
   wrapFileKey,
   wrapShareKeyForOwner,
   type ShareAccess,
@@ -457,6 +460,98 @@ export class VaultSession {
   async changePassword(newPassword: string): Promise<void> {
     this.meta = await wrapVaultKey(this.key, newPassword, this.accountName())
     await this.storage.write(VAULT_META_FILE, utf8ToBytes(serializeMeta(this.meta)))
+  }
+
+
+  // --- incoming requests --------------------------------------------------
+
+  private async shareKeyOf(shareId: string): Promise<Uint8Array> {
+    const record = await this.getShare(shareId)
+    if (!record) throw new Error(`no such share: ${shareId}`)
+    return unwrapShareKeyForOwner(record.keyEnvelope, this.key, shareId)
+  }
+
+  private incomingDir(shareId: string): string {
+    return `${SHARE_DIR}/${shareId}/incoming`
+  }
+
+  // Uploads from guests wait here, encrypted under the share key, until the
+  // owner accepts or rejects them. They never touch the vault index by
+  // themselves.
+  async listIncoming(shareId: string): Promise<
+    { requestId: string; createdAt: number; files: { id: string; name: string; mime: string; size: number }[] }[]
+  > {
+    const shareKey = await this.shareKeyOf(shareId)
+    let requestIds: string[]
+    try {
+      requestIds = await this.storage.list(this.incomingDir(shareId))
+    } catch {
+      return []
+    }
+    const out = []
+    for (const requestId of requestIds) {
+      try {
+        const bytes = await this.storage.read(`${this.incomingDir(shareId)}/${requestId}/manifest`)
+        const manifest = (await openManifest(bytes, shareKey, shareId)) as unknown as {
+          createdAt: number
+          files: { id: string; name: string; mime: string; size: number }[]
+        }
+        out.push({ requestId, createdAt: manifest.createdAt, files: manifest.files })
+      } catch {
+        // A request that will not open is skipped.
+      }
+    }
+    return out.sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  // Accepting re-seals each upload's header under the vault key and registers
+  // it, so the bytes never change but the vault can read them.
+  async acceptIncoming(shareId: string, requestId: string): Promise<number> {
+    const shareKey = await this.shareKeyOf(shareId)
+    const dir = `${this.incomingDir(shareId)}/${requestId}`
+    const manifest = (await openManifest(await this.storage.read(`${dir}/manifest`), shareKey, shareId)) as unknown as {
+      files: { id: string; name: string; mime: string; size: number }[]
+    }
+
+    let accepted = 0
+    for (const file of manifest.files) {
+      const bytes = await this.storage.read(`${dir}/${file.id}.enc`)
+      const header = parseHeader(bytes.slice(0, HEADER_BYTES))
+      const fileKey = await openFileKey(header, shareKey)
+      const newHeader = await sealHeader(header.prefix, fileKey, this.key)
+      const out = new Uint8Array(newHeader.length + bytes.length - HEADER_BYTES)
+      out.set(newHeader, 0)
+      out.set(bytes.slice(HEADER_BYTES), newHeader.length)
+      await this.storage.write(blobPath(file.id), out)
+
+      this.index.entries.push({
+        id: file.id,
+        name: file.name,
+        size: header.plaintextSize,
+        mtime: Date.now(),
+        mime: file.mime,
+        chunkSize: header.chunkSize,
+        chunkCount: header.chunkCount,
+        folderId: null,
+      })
+      accepted++
+    }
+    await this.saveIndex()
+    await this.rejectIncoming(shareId, requestId)
+    return accepted
+  }
+
+  async rejectIncoming(shareId: string, requestId: string): Promise<void> {
+    const dir = `${this.incomingDir(shareId)}/${requestId}`
+    let names: string[] = []
+    try {
+      names = await this.storage.list(dir)
+    } catch {
+      return
+    }
+    for (const name of names) {
+      await this.storage.delete(`${dir}/${name}`).catch(() => undefined)
+    }
   }
 
   async usedBytes(): Promise<number> {

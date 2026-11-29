@@ -1,9 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { AppShell, type View } from '../components/AppShell'
+import { SharingPanel } from './SharingPanel'
 import { aeadBackendName } from '../vault/crypto'
 import { getVaultLocation, setVaultLocation } from '../vault/location'
 import type { VaultSession } from '../vault/session'
-import { copyText, sharingStatus, startSharing, stopSharing, type ServeInfo } from '../vault/share'
 
 interface Props {
   session: VaultSession
@@ -34,17 +34,12 @@ export function SettingsScreen({ session, onNavigate, onLock }: Props) {
   const [target, setTarget] = useState('')
   const [moving, setMoving] = useState(false)
 
-  const [share, setShare] = useState<ServeInfo | null>(null)
-  const [sharing, setSharing] = useState(false)
-  const [shareError, setShareError] = useState('')
-
   useEffect(() => {
     session.usedBytes().then(setUsed, () => setUsed(null))
   }, [session])
 
   useEffect(() => {
     getVaultLocation().then(setLocation, () => setLocation(null))
-    sharingStatus().then(setShare, () => setShare(null))
   }, [])
 
   async function changePassword(event: FormEvent) {
@@ -86,24 +81,6 @@ export function SettingsScreen({ session, onNavigate, onLock }: Props) {
     } catch (caught) {
       setError(String(caught))
       setMoving(false)
-    }
-  }
-
-  async function toggleSharing() {
-    setShareError('')
-    setNotice('')
-    setSharing(true)
-    try {
-      if (share) {
-        await stopSharing()
-        setShare(null)
-      } else {
-        setShare(await startSharing())
-      }
-    } catch (caught) {
-      setShareError(String(caught))
-    } finally {
-      setSharing(false)
     }
   }
 
@@ -207,63 +184,7 @@ export function SettingsScreen({ session, onNavigate, onLock }: Props) {
               </section>
             )}
 
-            {section === 'share' && (
-              <section className="card">
-                <h2>Share on the network</h2>
-                <p className="muted">
-                  Only the encrypted vault is served — never plaintext and never the key. Open the
-                  Vault app on the other device, point it at the address below, and enter the master
-                  password there. The share stops when you lock the vault.
-                </p>
-                <p className="muted">
-                  These addresses only work on the same network. From another network, join both
-                  devices to a Tailscale (or Headscale) network and use this device’s{' '}
-                  <code>100.x</code> address instead — the app accepts it, and Tailscale encrypts the
-                  transport.
-                </p>
-                {shareError && <p className="error">{shareError}</p>}
-                {share ? (
-                  <>
-                    <ul className="addresses">
-                      {share.addresses.map((address) => (
-                        <li key={address}>
-                          <a href={address} target="_blank" rel="noreferrer">
-                            {address}
-                          </a>
-                        </li>
-                      ))}
-                    </ul>
-                    <dl className="facts">
-                      <dt>Token</dt>
-                      <dd className="path">
-                        <code>{share.token}</code>{' '}
-                        <button
-                          type="button"
-                          className="ghost"
-                          onClick={() => void copyText(share.token)}
-                        >
-                          Copy
-                        </button>
-                      </dd>
-                    </dl>
-                    <button
-                      type="button"
-                      className="ghost"
-                      onClick={() => void toggleSharing()}
-                      disabled={sharing}
-                    >
-                      {sharing ? 'Stopping…' : 'Stop sharing'}
-                    </button>
-                  </>
-                ) : location !== null ? (
-                  <button type="button" onClick={() => void toggleSharing()} disabled={sharing}>
-                    {sharing ? 'Starting…' : 'Start sharing'}
-                  </button>
-                ) : (
-                  <p className="muted">Sharing needs the desktop or mobile app.</p>
-                )}
-              </section>
-            )}
+            {section === 'share' && <SharingPanel session={session} />}
 
             {section === 'about' && (
               <section className="card">

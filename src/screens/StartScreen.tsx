@@ -1,10 +1,12 @@
 export function StartScreen({
   onLocal,
   onRemote,
+  onShare,
   remoteEnabled,
 }: {
   onLocal: () => void
   onRemote: () => void
+  onShare: () => void
   remoteEnabled: boolean
 }) {
   return (
@@ -26,6 +28,15 @@ export function StartScreen({
           title={remoteEnabled ? undefined : 'Available in the desktop and mobile app'}
         >
           Connect to server
+        </button>
+        <button
+          type="button"
+          className="ghost"
+          onClick={onShare}
+          disabled={!remoteEnabled}
+          title={remoteEnabled ? undefined : 'Available in the desktop and mobile app'}
+        >
+          Open a share link
         </button>
         <p className="muted small">
           {remoteEnabled

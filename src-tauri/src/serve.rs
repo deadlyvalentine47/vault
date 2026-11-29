@@ -4,14 +4,14 @@
 // so the server stays a dumb file server with range support.
 use std::collections::HashMap;
 use std::net::{SocketAddr, UdpSocket};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use axum::body::Body;
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, put};
 use axum::Router;
 use serde::Serialize;
 use tokio::sync::oneshot;
@@ -80,6 +80,10 @@ pub fn router(state: ServeState) -> Router {
       get(serve_file).put(write_file).delete(delete_file),
     )
     .route("/api/stat/{*path}", get(stat_file))
+    .route("/s/{id}/info", get(share_info))
+    .route("/s/{id}/manifest", get(share_manifest))
+    .route("/s/{id}/f/{file}", get(share_file))
+    .route("/s/{id}/r/{request}/{name}", put(share_upload))
     .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024 * 1024))
     .with_state(state)
 }
@@ -135,8 +139,13 @@ async fn serve_file(
   if !authorised(&state, &query, &headers) {
     return (StatusCode::UNAUTHORIZED, "unauthorised").into_response();
   }
+  serve_with_range(&state.root, &path, &headers)
+}
 
-  let full = match resolve(&state.root, &path) {
+// Serve one file from the vault root, honouring a Range header. Shared by the
+// whole-vault route and the share route so both stream the same way.
+fn serve_with_range(root: &Path, relative: &str, request_headers: &HeaderMap) -> Response {
+  let full = match resolve(root, relative) {
     Ok(path) => path,
     Err(error) => return (StatusCode::BAD_REQUEST, error).into_response(),
   };
@@ -147,7 +156,7 @@ async fn serve_file(
   };
   let size = metadata.len();
 
-  let range = headers
+  let range = request_headers
     .get(header::RANGE)
     .and_then(|value| value.to_str().ok())
     .and_then(|value| parse_range(value, size));
@@ -273,6 +282,198 @@ async fn stat_file(
     }),
   )
     .into_response()
+}
+
+
+// --- share links ---------------------------------------------------------
+//
+// A share hands a guest exactly the files in it. The server cannot decrypt
+// anything, so it works from a plain descriptor: a token hash, the expiry,
+// the permissions and the file ids in scope. Every route below enforces all
+// four before a byte moves.
+
+#[derive(serde::Deserialize, serde::Serialize, Clone)]
+struct SharePermissions {
+  read: bool,
+  write: bool,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ShareAccess {
+  #[allow(dead_code)]
+  id: String,
+  token_hash: String,
+  expires_at: Option<u64>,
+  permissions: SharePermissions,
+  salt: String,
+  files: Vec<String>,
+}
+
+fn sha256_hex(input: &[u8]) -> String {
+  use sha2::{Digest, Sha256};
+  let digest = Sha256::digest(input);
+  let mut out = String::with_capacity(digest.len() * 2);
+  for byte in digest {
+    out.push_str(&format!("{byte:02x}"));
+  }
+  out
+}
+
+fn now_ms() -> u64 {
+  std::time::SystemTime::now()
+    .duration_since(std::time::UNIX_EPOCH)
+    .map(|duration| duration.as_millis() as u64)
+    .unwrap_or(0)
+}
+
+fn load_share(root: &Path, id: &str) -> Option<ShareAccess> {
+  let path = resolve(root, &format!("shares/{id}.access")).ok()?;
+  serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+fn token_from(query: &HashMap<String, String>, headers: &HeaderMap) -> String {
+  query
+    .get("t")
+    .or_else(|| query.get("token"))
+    .cloned()
+    .or_else(|| {
+      headers
+        .get("x-vault-token")
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.to_string())
+    })
+    .unwrap_or_default()
+}
+
+// `need` is None for metadata, "read" for a file, "write" for an upload.
+fn share_gate(
+  root: &Path,
+  id: &str,
+  query: &HashMap<String, String>,
+  headers: &HeaderMap,
+  need: Option<&str>,
+) -> Result<ShareAccess, Response> {
+  let access = load_share(root, id)
+    .ok_or_else(|| (StatusCode::NOT_FOUND, "no such share").into_response())?;
+
+  let token = token_from(query, headers);
+  if token.is_empty() || sha256_hex(token.as_bytes()) != access.token_hash {
+    return Err((StatusCode::UNAUTHORIZED, "unauthorised").into_response());
+  }
+  if let Some(expires) = access.expires_at {
+    if now_ms() >= expires {
+      return Err((StatusCode::GONE, "this link has expired").into_response());
+    }
+  }
+  match need {
+    Some("read") if !access.permissions.read => {
+      return Err((StatusCode::FORBIDDEN, "this link has no read access").into_response())
+    }
+    Some("write") if !access.permissions.write => {
+      return Err((StatusCode::FORBIDDEN, "this link is read only").into_response())
+    }
+    _ => {}
+  }
+  Ok(access)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ShareInfo {
+  id: String,
+  permissions: SharePermissions,
+  expires_at: Option<u64>,
+  salt: String,
+}
+
+async fn share_info(
+  State(state): State<ServeState>,
+  AxumPath(id): AxumPath<String>,
+  Query(query): Query<HashMap<String, String>>,
+  headers: HeaderMap,
+) -> Response {
+  match share_gate(&state.root, &id, &query, &headers, None) {
+    Ok(access) => axum::Json(ShareInfo {
+      id: access.id,
+      permissions: access.permissions,
+      expires_at: access.expires_at,
+      salt: access.salt,
+    })
+    .into_response(),
+    Err(response) => response,
+  }
+}
+
+async fn share_manifest(
+  State(state): State<ServeState>,
+  AxumPath(id): AxumPath<String>,
+  Query(query): Query<HashMap<String, String>>,
+  headers: HeaderMap,
+) -> Response {
+  if let Err(response) = share_gate(&state.root, &id, &query, &headers, None) {
+    return response;
+  }
+  let full = match resolve(&state.root, &format!("shares/{id}.manifest")) {
+    Ok(path) => path,
+    Err(_) => return (StatusCode::NOT_FOUND, "not found").into_response(),
+  };
+  match std::fs::read(full) {
+    Ok(bytes) => bytes.into_response(),
+    Err(_) => (StatusCode::NOT_FOUND, "not found").into_response(),
+  }
+}
+
+async fn share_file(
+  State(state): State<ServeState>,
+  AxumPath((id, file)): AxumPath<(String, String)>,
+  Query(query): Query<HashMap<String, String>>,
+  headers: HeaderMap,
+) -> Response {
+  let access = match share_gate(&state.root, &id, &query, &headers, Some("read")) {
+    Ok(access) => access,
+    Err(response) => return response,
+  };
+  if !access.files.iter().any(|known| known == &file) {
+    return (StatusCode::NOT_FOUND, "that file is not part of this share").into_response();
+  }
+  let prefix = file.get(0..2).unwrap_or("00");
+  serve_with_range(&state.root, &format!("blobs/{prefix}/{file}.enc"), &headers)
+}
+
+// An upload lands in a request folder for the owner to review. It never joins
+// the vault index on its own.
+async fn share_upload(
+  State(state): State<ServeState>,
+  AxumPath((id, request, name)): AxumPath<(String, String, String)>,
+  Query(query): Query<HashMap<String, String>>,
+  headers: HeaderMap,
+  body: axum::body::Bytes,
+) -> Response {
+  if let Err(response) = share_gate(&state.root, &id, &query, &headers, Some("write")) {
+    return response;
+  }
+  let clean = |value: &str| {
+    !value.is_empty()
+      && value.len() <= 96
+      && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+  };
+  if !clean(&request) || !clean(&name) {
+    return (StatusCode::BAD_REQUEST, "invalid request path").into_response();
+  }
+  let relative = format!("shares/{id}/incoming/{request}/{name}");
+  let full = match crate::vault_fs::resolve_for_write_for_serve(&state.root, &relative) {
+    Ok(path) => path,
+    Err(error) => return (StatusCode::BAD_REQUEST, error).into_response(),
+  };
+  let temp = full.with_extension("upload");
+  if let Err(error) = std::fs::write(&temp, &body) {
+    return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
+  }
+  match std::fs::rename(&temp, &full) {
+    Ok(()) => StatusCode::NO_CONTENT.into_response(),
+    Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response(),
+  }
 }
 
 // The address other devices on the LAN should use. A UDP connect sends no
@@ -434,4 +635,85 @@ mod tests {
     assert!(String::from_utf8_lossy(&body).contains("Vault share"));
     std::fs::remove_dir_all(&root).ok();
   }
+  #[tokio::test]
+  async fn share_routes_enforce_token_expiry_scope_and_write() {
+    let root = std::env::temp_dir().join(format!("vault-share-test-{}", std::process::id()));
+    std::fs::remove_dir_all(&root).ok();
+    std::fs::create_dir_all(root.join("shares")).unwrap();
+    std::fs::create_dir_all(root.join("blobs/ab")).unwrap();
+    std::fs::write(root.join("blobs/ab/ab12.enc"), b"ciphertext").unwrap();
+    std::fs::write(root.join("shares/s1.manifest"), b"manifest-bytes").unwrap();
+
+    let read_only = serde_json::json!({
+      "id": "s1",
+      "tokenHash": sha256_hex(b"good-token"),
+      "expiresAt": null,
+      "permissions": { "read": true, "write": false },
+      "salt": "c2FsdA==",
+      "files": ["ab12"]
+    });
+    std::fs::write(root.join("shares/s1.access"), read_only.to_string()).unwrap();
+
+    let expired = serde_json::json!({
+      "id": "s2",
+      "tokenHash": sha256_hex(b"good-token"),
+      "expiresAt": 1,
+      "permissions": { "read": true, "write": true },
+      "salt": "c2FsdA==",
+      "files": ["ab12"]
+    });
+    std::fs::write(root.join("shares/s2.access"), expired.to_string()).unwrap();
+
+    let writable = serde_json::json!({
+      "id": "s3",
+      "tokenHash": sha256_hex(b"good-token"),
+      "expiresAt": null,
+      "permissions": { "read": true, "write": true },
+      "salt": "c2FsdA==",
+      "files": ["ab12"]
+    });
+    std::fs::write(root.join("shares/s3.access"), writable.to_string()).unwrap();
+
+    let root = root.canonicalize().unwrap();
+    let state = ServeState { root: root.clone(), token: "vault-token".into() };
+    let app = router(state);
+
+    let status = |uri: &str, method: &str| {
+      let app = app.clone();
+      let uri = uri.to_string();
+      let method = method.to_string();
+      async move {
+        let request = Request::builder().method(method.as_str()).uri(uri);
+        let response = app
+          .oneshot(request.body(Body::empty()).unwrap())
+          .await
+          .unwrap();
+        response.status()
+      }
+    };
+
+    // A good token on a live share.
+    assert_eq!(status("/s/s1/info?t=good-token", "GET").await, StatusCode::OK);
+    assert_eq!(status("/s/s1/manifest?t=good-token", "GET").await, StatusCode::OK);
+    assert_eq!(status("/s/s1/f/ab12?t=good-token", "GET").await, StatusCode::OK);
+
+    // Wrong token, missing token, unknown share.
+    assert_eq!(status("/s/s1/info?t=wrong", "GET").await, StatusCode::UNAUTHORIZED);
+    assert_eq!(status("/s/s1/info", "GET").await, StatusCode::UNAUTHORIZED);
+    assert_eq!(status("/s/nope/info?t=good-token", "GET").await, StatusCode::NOT_FOUND);
+
+    // Expired beats a good token.
+    assert_eq!(status("/s/s2/info?t=good-token", "GET").await, StatusCode::GONE);
+
+    // A file outside the manifest is refused even with the right token.
+    assert_eq!(status("/s/s1/f/ff99?t=good-token", "GET").await, StatusCode::NOT_FOUND);
+
+    // Uploads: refused when the share is read only, allowed when writable.
+    assert_eq!(status("/s/s1/r/req1/blob.enc?t=good-token", "PUT").await, StatusCode::FORBIDDEN);
+    assert_eq!(status("/s/s3/r/req1/blob.enc?t=good-token", "PUT").await, StatusCode::NO_CONTENT);
+    assert!(root.join("shares/s3/incoming/req1/blob.enc").exists());
+
+    std::fs::remove_dir_all(&root).ok();
+  }
+
 }

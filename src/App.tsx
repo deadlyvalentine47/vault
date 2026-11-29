@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { View } from './components/AppShell'
 import { AccountsScreen } from './screens/AccountsScreen'
 import { ConnectScreen } from './screens/ConnectScreen'
+import { ShareGuestScreen } from './screens/ShareGuestScreen'
 import { FilesScreen } from './screens/FilesScreen'
 import { SettingsScreen } from './screens/SettingsScreen'
 import { StartScreen } from './screens/StartScreen'
@@ -11,7 +12,7 @@ import { stopSharing } from './vault/share'
 import type { VaultStorage } from './vault/storage'
 import { createStorage, inTauri } from './vault/storage-factory'
 
-type Stage = 'start' | 'accounts' | 'connect' | 'unlock'
+type Stage = 'start' | 'accounts' | 'connect' | 'unlock' | 'share'
 
 export default function App() {
   const [stage, setStage] = useState<Stage>('start')
@@ -63,6 +64,10 @@ export default function App() {
         onBack={() => setStage('start')}
       />
     )
+  }
+
+  if (stage === 'share') {
+    return <ShareGuestScreen onBack={() => setStage('start')} />
   }
 
   if (stage === 'connect') {
@@ -119,6 +124,7 @@ export default function App() {
           .catch((error) => setFailure(String(error)))
       }}
       onRemote={() => setStage('connect')}
+      onShare={() => setStage('share')}
       remoteEnabled={native}
     />
   )
