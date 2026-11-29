@@ -498,3 +498,15 @@ pub async fn pick_folder() -> Result<Option<String>, String> {
     Ok(picked.map(|handle| handle.path().to_string_lossy().to_string()))
   }
 }
+
+/// Which family this build is running on, so the UI can offer only what works.
+#[tauri::command]
+pub fn platform_kind() -> &'static str {
+  if cfg!(target_os = "android") {
+    "android"
+  } else if cfg!(target_os = "ios") {
+    "ios"
+  } else {
+    "desktop"
+  }
+}

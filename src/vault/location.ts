@@ -23,3 +23,11 @@ export async function pickFolder(): Promise<string | null> {
   const { invoke } = await import('@tauri-apps/api/core')
   return invoke<string | null>('pick_folder')
 }
+
+export type PlatformKind = 'desktop' | 'android' | 'ios'
+
+export async function platformKind(): Promise<PlatformKind> {
+  if (!inTauri()) return 'desktop'
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<PlatformKind>('platform_kind')
+}

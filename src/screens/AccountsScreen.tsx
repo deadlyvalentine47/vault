@@ -9,7 +9,7 @@ import {
   type AccountEntry,
 } from '../vault/accounts'
 import { fromUtf8 } from '../vault/bytes'
-import { pickFolder, setVaultLocation } from '../vault/location'
+import { pickFolder, platformKind, setVaultLocation, type PlatformKind } from '../vault/location'
 import { VaultSession } from '../vault/session'
 import { VAULT_META_FILE, type VaultStorage } from '../vault/storage'
 import { createStorage } from '../vault/storage-factory'
@@ -44,6 +44,7 @@ export function AccountsScreen({ onOpen, onSession, onBack }: Props) {
   const [importPath, setImportPath] = useState('')
   const [confirming, setConfirming] = useState<AccountEntry | null>(null)
   const [accountRoot, setAccountRoot] = useState('')
+  const [platform, setPlatform] = useState<PlatformKind>('desktop')
 
   useEffect(() => {
     listAccounts().then(setAccounts, () => setAccounts([]))
@@ -51,6 +52,7 @@ export function AccountsScreen({ onOpen, onSession, onBack }: Props) {
 
   useEffect(() => {
     defaultAccountRoot().then(setAccountRoot, () => setAccountRoot(''))
+    platformKind().then(setPlatform, () => setPlatform('desktop'))
   }, [])
 
   // Derived while rendering: the folder is shown before it is created, so it
@@ -241,20 +243,22 @@ export function AccountsScreen({ onOpen, onSession, onBack }: Props) {
                   placeholder={suggested || 'Leave empty to use the default folder'}
                   onChange={(event) => setFolder(event.target.value)}
                 />
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={() =>
-                    void pickFolder().then(
-                      (picked) => {
-                        if (picked) setFolder(picked)
-                      },
-                      (caught) => setError(String(caught)),
-                    )
-                  }
-                >
-                  Choose…
-                </button>
+                {platform === 'desktop' ? (
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={() =>
+                      void pickFolder().then(
+                        (picked) => {
+                          if (picked) setFolder(picked)
+                        },
+                        (caught) => setError(String(caught)),
+                      )
+                    }
+                  >
+                    Choose…
+                  </button>
+                ) : null}
               </div>
             </div>
             <p className="muted small">
@@ -262,6 +266,12 @@ export function AccountsScreen({ onOpen, onSession, onBack }: Props) {
                 ? `Leave empty to use ${suggested || 'the default folder'}.`
                 : `The vault will live in ${folder}.`}
             </p>
+            {platform !== 'desktop' && (
+              <p className="muted small">
+                On this platform the folder is chosen by the system: the vault goes to{' '}
+                <code>{accountRoot}</code>. Type a path to override it, or leave it empty.
+              </p>
+            )}
             <p className="muted small">
               By default the vault lives in <code>Documents/Vault</code>, a folder you can see and
               back up; on Android it is <code>/storage/emulated/0/Vault</code>, which needs All
