@@ -83,10 +83,14 @@ export function isPrivateAddress(raw: string): boolean {
     return false
   }
 
-  // IPv6 literals arrive wrapped in brackets.
+  // IPv6 literals arrive wrapped in brackets. A global IPv6 address is a
+  // direct route to the device with no NAT in the way, so it is allowed: that
+  // is how a link works from another network on a double-NAT connection.
   if (host.startsWith('[') && host.endsWith(']')) {
     const inner = host.slice(1, -1)
-    return inner === '::1' || inner.startsWith('fd') || inner.startsWith('fc') || inner.startsWith('fe80')
+    if (inner === '::') return false
+    // Reject multicast, keep everything else.
+    return !/^ff/i.test(inner)
   }
 
   if (

@@ -1,0 +1,191 @@
+name: Android APK
+
+# Same gate as the Clarity workflow: a pull request to master, or a manual run.
+# Every run stops at the `apk-build` environment and waits for a reviewer, so a
+# push never burns minutes by itself.
+on:
+  pull_request:
+    branches: [master]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'APK type'
+        type: choice
+        options: [debug, release]
+        default: debug
+
+concurrency:
+  group: android-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    if: ${{ github.event.pull_request.draft != true }}
+    environment: apk-build
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --include=dev
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Android SDK and NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-36 build-tools;36.0.0 ndk;27.0.12077973'
+
+      - name: Expose the NDK
+        run: |
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      # The Android project is generated, not committed, so this runs each time.
+      - name: Generate the Android project
+        run: npx tauri android init --ci
+
+      - name: Check for signing secrets
+        id: signing
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=""
+          [ -n "$KEYSTORE" ] || missing="$missing ANDROID_KEYSTORE_BASE64"
+          [ -n "$STORE_PASSWORD" ] || missing="$missing ANDROID_KEYSTORE_PASSWORD"
+          [ -n "$KEY_ALIAS" ] || missing="$missing ANDROID_KEY_ALIAS"
+          [ -n "$KEY_PASSWORD" ] || missing="$missing ANDROID_KEY_PASSWORD"
+          if [ -z "$missing" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "missing=${missing# }" >> "$GITHUB_OUTPUT"
+          fi
+
+      # A release build must not silently become a debug APK.
+      - name: Require signing for a release build
+        if: ${{ steps.signing.outputs.enabled != 'true' && inputs.build_type == 'release' }}
+        run: |
+          echo "::error::build_type=release requires signing secrets; missing: ${{ steps.signing.outputs.missing }}"
+          exit 1
+
+      # Tauri reads signing from the environment, not from flags.
+      - name: Build release APK
+        if: ${{ steps.signing.outputs.enabled == 'true' && inputs.build_type == 'release' }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          TAURI_ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/vault.keystore
+          TAURI_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          TAURI_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          TAURI_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$TAURI_ANDROID_KEYSTORE_PATH"
+          npx tauri android build --apk
+          rm -f "$TAURI_ANDROID_KEYSTORE_PATH"
+
+      # A debug APK installs and runs; that is what the sharing flow is tested
+      # with on a real phone.
+      - name: Build debug APK
+        if: ${{ inputs.build_type != 'release' || steps.signing.outputs.enabled != 'true' }}
+        run: npx tauri android build --debug --apk
+
+      # Normalise to one file whatever Tauri produced: prefer the universal
+      # APK, otherwise the first one it built.
+      - name: Collect the APK
+        run: |
+          mkdir -p out
+          APK=$(find src-tauri/gen/android/app/build/outputs/apk -name '*universal*.apk' | head -1)
+          [ -n "$APK" ] || APK=$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -1)
+          test -n "$APK"
+          cp "$APK" out/vault.apk
+          ls -lh out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vault-apk
+          path: out/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: publish
+    needs: build
+    runs-on: ubuntu-latest
+    # Fork PRs get a read-only token, and a manual run only publishes from master.
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/master') }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: vault-apk
+          path: out
+
+      # Artifacts arrive as a zip, so the APK is also attached to a rolling
+      # release where it downloads as a plain .apk.
+      - name: Publish to the latest release
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          count=$(ls out/*.apk | wc -l)
+          if [ "$count" -ne 1 ]; then
+            echo "::error::expected exactly one APK, found $count"
+            ls -l out
+            exit 1
+          fi
+          APK=$(basename "$(ls out/*.apk)")
+          URL="https://github.com/$GITHUB_REPOSITORY/releases/download/apk-latest/$APK"
+
+          gh release view apk-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create apk-latest --repo "$GITHUB_REPOSITORY" \
+              --title "Vault APK (latest build)" \
+              --notes "Built from the latest approved commit. Install with adb or by opening the file on the phone." \
+              --prerelease
+          gh release upload apk-latest out/*.apk --repo "$GITHUB_REPOSITORY" --clobber
+
+          for name in $(gh release view apk-latest --repo "$GITHUB_REPOSITORY" \
+            --json assets --jq '.assets[].name'); do
+            if [ "$name" != "$APK" ]; then
+              gh release delete-asset apk-latest "$name" --repo "$GITHUB_REPOSITORY"
+            fi
+          done
+
+          gh release edit apk-latest --repo "$GITHUB_REPOSITORY" \
+            --notes "Built from commit $GITHUB_SHA on $(date -u +%Y-%m-%d\ %H:%M) UTC by workflow run $GITHUB_RUN_ID.
+
+          Direct download: $URL"
+
+          {
+            echo "### APK ready"
+            echo
+            echo "[$APK]($URL)"
+            echo
+            echo "Install with \`adb install -r $APK\` or by opening the file on the phone."
+          } >> "$GITHUB_STEP_SUMMARY"

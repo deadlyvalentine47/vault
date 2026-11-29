@@ -161,9 +161,15 @@ export function SharingScreen({ session }: Props) {
     }
   }
 
-  function linkFor(share: ShareRecord): string | null {
+  // A public address beats a LAN one, and IPv6 counts as public: it needs no
+  // port forwarding, so it also escapes a double-NAT IPv4 connection.
+  function baseAddress(): string | null {
     if (!server) return null
-    const base = exposure?.address ?? server.addresses[0]
+    return exposure?.address ?? server.ipv6Address ?? server.addresses[0] ?? null
+  }
+
+  function linkFor(share: ShareRecord): string | null {
+    const base = baseAddress()
     return base ? buildShareLink(base, share.id, share.token) : null
   }
 
@@ -252,11 +258,24 @@ export function SharingScreen({ session }: Props) {
                 <dl className="facts">
                   <dt>Address</dt>
                   <dd className="path">
-                    <code>{exposure?.address ?? server.addresses[0]}</code>
+                    <code>{baseAddress()}</code>
                   </dd>
+                  {server.ipv6Address && (
+                    <>
+                      <dt>IPv6</dt>
+                      <dd className="path">
+                        <code>{server.ipv6Address}</code>
+                      </dd>
+                    </>
+                  )}
                 </dl>
                 {exposure ? (
-                  <p className="notice">Reachable from another network. Links use this address.</p>
+                  <p className="notice">Reachable from another network. Links use the public IPv4 address.</p>
+                ) : server.ipv6Address ? (
+                  <p className="notice">
+                    Reachable from another network over IPv6. Links use it; a guest without IPv6 cannot
+                    reach this.
+                  </p>
                 ) : (
                   <p className="muted">Same network only. {exposeNote}</p>
                 )}

@@ -4,6 +4,7 @@ export interface ServeInfo {
   port: number
   token: string
   addresses: string[]
+  ipv6Address?: string | null
 }
 
 async function core() {

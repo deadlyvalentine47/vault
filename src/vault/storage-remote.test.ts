@@ -31,6 +31,8 @@ describe('isPrivateAddress', () => {
       'http://phone.tailnet-abc.ts.net:40651',
       'http://vault.internal',
       'http://[::1]:40651',
+      // A global IPv6 address is a direct route with no NAT in the way.
+      'http://[2406:7400:63:acfa::1]:40651',
     ]) {
       expect(isPrivateAddress(address), address).toBe(true)
     }
@@ -44,7 +46,7 @@ describe('isPrivateAddress', () => {
       'http://100.128.0.1',
       'http://100.63.255.255',
       'http://192.169.0.1',
-      'http://[2001:db8::1]:80',
+      'http://[ff02::1]:80',
       'not a url',
     ]) {
       expect(isPrivateAddress(address), address).toBe(false)

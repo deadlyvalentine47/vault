@@ -62,6 +62,9 @@ pub struct ServeInfo {
   pub port: u16,
   pub token: String,
   pub addresses: Vec<String>,
+  /// A globally routable IPv6 URL, when the device has one. IPv6 needs no port
+  /// forwarding, so this is the way out of a double-NAT IPv4 connection.
+  pub ipv6_address: Option<String>,
 }
 
 pub struct ServeHandle {
@@ -523,6 +526,25 @@ async fn share_upload(
   }
 }
 
+// A global IPv6 address for this device, if it has one. The UDP connect sends
+// no packets; it only asks the routing table which source address it would
+// use. The documentation prefix is never actually reached.
+pub fn public_ipv6_address(port: u16) -> Option<String> {
+  let socket = UdpSocket::bind("[::]:0").ok()?;
+  socket.connect("[2001:db8::1]:9").ok()?;
+  let local = socket.local_addr().ok()?;
+  match local.ip() {
+    std::net::IpAddr::V6(v6) => {
+      if v6.is_loopback() || v6.is_unspecified() || v6.is_unicast_link_local() || v6.is_unique_local() {
+        None
+      } else {
+        Some(format!("http://[{v6}]:{port}"))
+      }
+    }
+    _ => None,
+  }
+}
+
 // The address other devices on the LAN should use. A UDP connect sends no
 // packets; it only makes the OS pick the outbound interface.
 pub fn lan_address(port: u16) -> Vec<String> {
@@ -552,9 +574,14 @@ pub async fn serve_start(
     token: token.clone(),
   };
 
-  let listener = tokio::net::TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], 0)))
-    .await
-    .map_err(|error| error.to_string())?;
+  // Bind IPv6 first: on Linux an IPv6 wildcard socket also accepts IPv4 unless
+  // IPV6_V6ONLY is set, so one listener serves both families.
+  let listener = match tokio::net::TcpListener::bind(SocketAddr::from(([0u16; 8], 0))).await {
+    Ok(listener) => listener,
+    Err(_) => tokio::net::TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], 0)))
+      .await
+      .map_err(|error| error.to_string())?,
+  };
   let port = listener.local_addr().map_err(|e| e.to_string())?.port();
 
   let (stop, stopped) = oneshot::channel::<()>();
@@ -571,6 +598,7 @@ pub async fn serve_start(
     port,
     token,
     addresses: lan_address(port),
+    ipv6_address: public_ipv6_address(port),
   };
 
   let mut slot = manager.0.lock().map_err(|_| "server state is poisoned")?;
