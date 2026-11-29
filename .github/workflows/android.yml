@@ -124,9 +124,18 @@ jobs:
 
       # A debug APK installs and runs; that is what the sharing flow is tested
       # with on a real phone.
+      #
+      # Two things keep it from being enormous. A Rust debug binary carries
+      # full DWARF debug info, which is most of its size, and the default build
+      # packs four architectures into one universal APK. Dropping debug info
+      # and building only arm64 (every Android phone since ~2015) takes it from
+      # 201 MB to roughly a tenth of that.
       - name: Build debug APK
         if: ${{ inputs.build_type != 'release' || steps.signing.outputs.enabled != 'true' }}
-        run: npx tauri android build --debug --apk
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+          CARGO_PROFILE_DEV_STRIP: symbols
+        run: npx tauri android build --debug --apk --target aarch64
 
       # Normalise to one file whatever Tauri produced: prefer the universal
       # APK, otherwise the first one it built.
@@ -138,6 +147,7 @@ jobs:
           test -n "$APK"
           cp "$APK" out/vault.apk
           ls -lh out
+          echo "APK size: $(du -h out/vault.apk | cut -f1)"
 
       - uses: actions/upload-artifact@v5
         with:
