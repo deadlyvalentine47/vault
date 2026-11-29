@@ -1,8 +1,9 @@
 import { describe, expect, it, beforeAll } from 'vitest'
+import { fromUtf8 } from './bytes'
 import { VaultSession } from './session'
 import { MemoryStorage } from './storage-memory'
 import { VAULT_INDEX_FILE, VAULT_META_FILE, blobPath } from './storage'
-import { WrongPasswordError } from './vault'
+import { encryptIndex, parseMeta, unlockVault, WrongPasswordError } from './vault'
 
 const PASSWORD = 'correct horse battery staple'
 const SECRET = 'SUPER_SECRET_CONTENT_MARKER'
@@ -192,6 +193,172 @@ describe('editing keeps every version', () => {
     expect(new TextDecoder().decode(await reopened.readFile(original.id))).toBe('first')
   })
 })
+
+describe('folders', () => {
+  async function fresh() {
+    const storage = new MemoryStorage()
+    const session = await VaultSession.create(storage, PASSWORD)
+    return { storage, session }
+  }
+
+  const file = (name: string) => ({
+    name,
+    mime: 'text/plain',
+    data: new TextEncoder().encode(name),
+  })
+
+  it('creates a folder at the top level', async () => {
+    const { session } = await fresh()
+    const folder = await session.createFolder('Photos')
+    expect(session.foldersIn(null).map((f) => f.name)).toEqual(['Photos'])
+    expect(folder.parentId).toBeNull()
+  })
+
+  it('nests folders and reports the path', async () => {
+    const { session } = await fresh()
+    const photos = await session.createFolder('Photos')
+    const travels = await session.createFolder('Travel', photos.id)
+    expect(session.foldersIn(photos.id).map((f) => f.name)).toEqual(['Travel'])
+    expect(session.folderPath(travels.id).map((f) => f.name)).toEqual(['Photos', 'Travel'])
+    expect(session.folderPath(null)).toEqual([])
+  })
+
+  it('rejects a duplicate name in the same folder, ignoring case', async () => {
+    const { session } = await fresh()
+    await session.createFolder('Photos')
+    await expect(session.createFolder('photos')).rejects.toThrow(/already a folder/)
+    await session.createFolder('photos', (await session.createFolder('Elsewhere')).id)
+  })
+
+  it('rejects an empty name and a name with a slash', async () => {
+    const { session } = await fresh()
+    await expect(session.createFolder('   ')).rejects.toThrow(/needs a name/)
+    await expect(session.createFolder('a/b')).rejects.toThrow(/slash/)
+  })
+
+  it('finds or creates a folder by name', async () => {
+    const { session } = await fresh()
+    const first = await session.ensureFolder('Photos', null)
+    const again = await session.ensureFolder('Photos', null)
+    expect(again.id).toBe(first.id)
+    expect(session.foldersIn(null)).toHaveLength(1)
+  })
+
+  it('puts files in a folder and lists them there', async () => {
+    const { session } = await fresh()
+    const folder = await session.createFolder('Photos')
+    await session.addFile({ ...file('beach.jpg'), folderId: folder.id })
+    await session.addFile(file('loose.txt'))
+
+    expect(session.entriesIn(folder.id).map((e) => e.name)).toEqual(['beach.jpg'])
+    expect(session.entriesIn(null).map((e) => e.name)).toEqual(['loose.txt'])
+    expect(session.entries()).toHaveLength(2)
+  })
+
+  it('moves a file between folders', async () => {
+    const { session } = await fresh()
+    const folder = await session.createFolder('Photos')
+    const entry = await session.addFile(file('beach.jpg'))
+
+    await session.moveFile(entry.id, folder.id)
+    expect(session.entriesIn(folder.id).map((e) => e.id)).toEqual([entry.id])
+
+    await session.moveFile(entry.id, null)
+    expect(session.entriesIn(null).map((e) => e.id)).toEqual([entry.id])
+  })
+
+  it('keeps the folder when a file is edited', async () => {
+    const { session } = await fresh()
+    const folder = await session.createFolder('Notes')
+    const original = await session.addFile({ ...file('a.txt'), folderId: folder.id })
+
+    const edited = await session.replaceFile(original.id, {
+      data: new TextEncoder().encode('changed'),
+    })
+    expect(edited.folderId).toBe(folder.id)
+    expect(session.entriesIn(folder.id).map((e) => e.id)).toEqual([edited.id])
+  })
+
+  it('refuses to delete a folder that still has files', async () => {
+    const { session } = await fresh()
+    const folder = await session.createFolder('Photos')
+    await session.addFile({ ...file('beach.jpg'), folderId: folder.id })
+
+    await expect(session.removeFolder(folder.id)).rejects.toThrow(/files in it/)
+    expect(session.foldersIn(null)).toHaveLength(1)
+  })
+
+  it('refuses to delete a folder that still has folders', async () => {
+    const { session } = await fresh()
+    const parent = await session.createFolder('Photos')
+    await session.createFolder('Travel', parent.id)
+    await expect(session.removeFolder(parent.id)).rejects.toThrow(/folders inside/)
+  })
+
+  it('deletes an empty folder', async () => {
+    const { session } = await fresh()
+    const folder = await session.createFolder('Empty')
+    await session.removeFolder(folder.id)
+    expect(session.foldersIn(null)).toEqual([])
+  })
+
+  it('renames a folder', async () => {
+    const { session } = await fresh()
+    const folder = await session.createFolder('Old')
+    await session.renameFolder(folder.id, 'New')
+    expect(session.foldersIn(null).map((f) => f.name)).toEqual(['New'])
+  })
+
+  it('survives a lock and unlock with folders intact', async () => {
+    const { storage, session } = await fresh()
+    const folder = await session.createFolder('Photos')
+    await session.addFile({ ...file('beach.jpg'), folderId: folder.id })
+    session.lock()
+
+    const reopened = await VaultSession.unlock(storage, PASSWORD)
+    expect(reopened.foldersIn(null).map((f) => f.name)).toEqual(['Photos'])
+    expect(reopened.entriesIn(folder.id).map((e) => e.name)).toEqual(['beach.jpg'])
+  })
+
+  it('opens a vault written before folders existed', async () => {
+    const storage = new MemoryStorage()
+    const session = await VaultSession.create(storage, PASSWORD)
+    const entry = await session.addFile(file('legacy.txt'))
+
+    // Rewrite the index in the old shape: no folders array, no folderId.
+    const { vaultKey } = await createVaultForTest(storage, session)
+    const oldIndex = {
+      version: 1,
+      entries: [
+        {
+          id: entry.id,
+          name: entry.name,
+          size: entry.size,
+          mtime: entry.mtime,
+          mime: entry.mime,
+          chunkSize: entry.chunkSize,
+          chunkCount: entry.chunkCount,
+        },
+      ],
+    }
+    await storage.write(VAULT_INDEX_FILE, await encryptIndex(oldIndex as never, vaultKey))
+    session.lock()
+
+    const reopened = await VaultSession.unlock(storage, PASSWORD)
+    expect(reopened.foldersIn(null)).toEqual([])
+    expect(reopened.entriesIn(null).map((e) => e.name)).toEqual(['legacy.txt'])
+    expect(reopened.entries()[0].folderId).toBeNull()
+  })
+})
+
+// The legacy-index test needs the raw vault key, which the session keeps
+// private. Re-deriving it from the metadata keeps the test honest.
+async function createVaultForTest(storage: MemoryStorage, session: VaultSession) {
+  const meta = parseMeta(fromUtf8(await storage.read(VAULT_META_FILE)))
+  const vaultKey = await unlockVault(PASSWORD, meta)
+  void session
+  return { vaultKey, meta }
+}
 
 describe('range reads', () => {
   const CHUNK = 1024

@@ -1,4 +1,4 @@
-import { concatBytes, utf8ToBytes } from '@noble/hashes/utils.js'
+import { bytesToHex, concatBytes, randomBytes, utf8ToBytes } from '@noble/hashes/utils.js'
 import { fromUtf8 } from './bytes'
 import {
   chunkLayout,
@@ -20,6 +20,7 @@ import {
   unlockVault,
   wrapVaultKey,
   type VaultEntry,
+  type VaultFolder,
   type VaultIndex,
   type VaultMeta,
 } from './vault'
@@ -34,6 +35,12 @@ export interface AddFileInput {
   chunkSize?: number
   // Set by replaceFile: this entry is a new version of an existing one.
   replaces?: string
+  // null or missing means the top level.
+  folderId?: string | null
+}
+
+function newId(): string {
+  return bytesToHex(randomBytes(8))
 }
 
 // An unlocked vault: the key lives in memory, everything on disk is
@@ -54,7 +61,7 @@ export class VaultSession {
   static async create(storage: VaultStorage, password: string): Promise<VaultSession> {
     const { meta, vaultKey } = await createVault(password)
     await storage.write(VAULT_META_FILE, utf8ToBytes(serializeMeta(meta)))
-    const index: VaultIndex = { version: 1, entries: [] }
+    const index: VaultIndex = { version: 2, entries: [], folders: [] }
     await storage.write(VAULT_INDEX_FILE, await encryptIndex(index, vaultKey))
     return new VaultSession(storage, meta, vaultKey, index)
   }
@@ -75,6 +82,108 @@ export class VaultSession {
     return this.index.entries
       .filter((entry) => !superseded.has(entry.id))
       .map((entry) => ({ ...entry }))
+  }
+
+  // The files directly inside a folder. null means the top level.
+  entriesIn(folderId: string | null): VaultEntry[] {
+    return this.entries()
+      .filter((entry) => (entry.folderId ?? null) === folderId)
+      .sort((a, b) => a.name.localeCompare(b.name))
+  }
+
+  // The folders directly inside a folder.
+  foldersIn(parentId: string | null): VaultFolder[] {
+    return this.index.folders
+      .filter((folder) => folder.parentId === parentId)
+      .map((folder) => ({ ...folder }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+  }
+
+  allFolders(): VaultFolder[] {
+    return this.index.folders.map((folder) => ({ ...folder }))
+  }
+
+  // The chain of folders from the top level down to this one, for a
+  // breadcrumb.
+  folderPath(folderId: string | null): VaultFolder[] {
+    const path: VaultFolder[] = []
+    let cursor = folderId ? this.index.folders.find((folder) => folder.id === folderId) : undefined
+    while (cursor) {
+      path.unshift({ ...cursor })
+      const parent: string | null = cursor.parentId
+      cursor = parent ? this.index.folders.find((folder) => folder.id === parent) : undefined
+    }
+    return path
+  }
+
+  async createFolder(name: string, parentId: string | null = null): Promise<VaultFolder> {
+    const trimmed = name.trim()
+    if (!trimmed) throw new Error('a folder needs a name')
+    if (trimmed.includes('/')) throw new Error('a folder name cannot contain a slash')
+    const clash = this.index.folders.some(
+      (folder) => folder.parentId === parentId && folder.name.toLowerCase() === trimmed.toLowerCase(),
+    )
+    if (clash) throw new Error(`there is already a folder called ${trimmed} here`)
+    if (parentId && !this.index.folders.some((folder) => folder.id === parentId)) {
+      throw new Error('the parent folder does not exist')
+    }
+
+    const folder: VaultFolder = { id: newId(), name: trimmed, parentId }
+    this.index.folders.push(folder)
+    await this.saveIndex()
+    return { ...folder }
+  }
+
+  // Finds or creates the folder with this name inside the parent. Used when
+  // importing a folder tree.
+  async ensureFolder(name: string, parentId: string | null): Promise<VaultFolder> {
+    const existing = this.index.folders.find(
+      (folder) => folder.parentId === parentId && folder.name.toLowerCase() === name.trim().toLowerCase(),
+    )
+    if (existing) return { ...existing }
+    return this.createFolder(name, parentId)
+  }
+
+  async renameFolder(id: string, name: string): Promise<void> {
+    const trimmed = name.trim()
+    if (!trimmed) throw new Error('a folder needs a name')
+    const folder = this.index.folders.find((candidate) => candidate.id === id)
+    if (!folder) throw new Error(`no such folder: ${id}`)
+    const clash = this.index.folders.some(
+      (other) =>
+        other.id !== id &&
+        other.parentId === folder.parentId &&
+        other.name.toLowerCase() === trimmed.toLowerCase(),
+    )
+    if (clash) throw new Error(`there is already a folder called ${trimmed} here`)
+    folder.name = trimmed
+    await this.saveIndex()
+  }
+
+  // Deleting a folder never takes files with it. It has to be empty first, so
+  // a mis-click cannot destroy a library.
+  async removeFolder(id: string): Promise<void> {
+    if (!this.index.folders.some((folder) => folder.id === id)) {
+      throw new Error(`no such folder: ${id}`)
+    }
+    if (this.index.folders.some((folder) => folder.parentId === id)) {
+      throw new Error('this folder still has folders inside it')
+    }
+    if (this.entries().some((entry) => (entry.folderId ?? null) === id)) {
+      throw new Error('this folder still has files in it')
+    }
+    this.index.folders = this.index.folders.filter((folder) => folder.id !== id)
+    await this.saveIndex()
+  }
+
+  async moveFile(id: string, folderId: string | null): Promise<void> {
+    const entry = this.index.entries.find((candidate) => candidate.id === id)
+    if (!entry) throw new Error(`no such entry: ${id}`)
+    if (folderId && !this.index.folders.some((folder) => folder.id === folderId)) {
+      throw new Error('that folder does not exist')
+    }
+    entry.folderId = folderId
+    await this.saveIndex()
   }
 
   // Every version of the chain that contains this entry, oldest first.
@@ -108,6 +217,8 @@ export class VaultSession {
       data: input.data,
       mtime: Date.now(),
       replaces: id,
+      // An edit stays in the same place.
+      folderId: original.folderId ?? null,
     })
   }
 
@@ -125,6 +236,7 @@ export class VaultSession {
       mime: input.mime,
       chunkSize,
       chunkCount: chunks.length,
+      folderId: input.folderId ?? null,
       ...(input.replaces ? { replaces: input.replaces } : {}),
     }
     this.index.entries.push(entry)
@@ -213,7 +325,7 @@ export class VaultSession {
 
   lock(): void {
     this.key.fill(0)
-    this.index = { version: 1, entries: [] }
+    this.index = { version: 2, entries: [], folders: [] }
   }
 
   private async saveIndex(): Promise<void> {

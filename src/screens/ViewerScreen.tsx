@@ -135,7 +135,7 @@ export function ViewerScreen({ session, entry, onClose, onSaved }: Props) {
   }
 
   return (
-    <div className="shell viewer">
+    <div className="page viewer">
       <header>
         <div>
           <h1>{entry.name}</h1>

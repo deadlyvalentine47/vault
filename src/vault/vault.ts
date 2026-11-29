@@ -32,14 +32,23 @@ export interface VaultEntry {
   mime: string
   chunkSize: number
   chunkCount: number
+  // Which folder holds this file. null means the top level.
+  folderId?: string | null
   // Set when this entry is an edit of another one. The original is never
   // modified or deleted, so an edit is always reversible.
   replaces?: string
 }
 
+export interface VaultFolder {
+  id: string
+  name: string
+  parentId: string | null
+}
+
 export interface VaultIndex {
   version: number
   entries: VaultEntry[]
+  folders: VaultFolder[]
 }
 
 export async function createVault(
@@ -121,7 +130,13 @@ export async function decryptIndex(blob: Uint8Array, vaultKey: Uint8Array): Prom
   if (typeof parsed?.version !== 'number' || !Array.isArray(parsed.entries)) {
     throw new Error('vault index is malformed')
   }
-  return parsed
+  // Vaults written before folders existed have no folders array and no
+  // folderId on their entries; both normalise to the top level.
+  return {
+    version: parsed.version,
+    entries: parsed.entries.map((entry) => ({ ...entry, folderId: entry.folderId ?? null })),
+    folders: Array.isArray(parsed.folders) ? parsed.folders : [],
+  }
 }
 
 export function serializeMeta(meta: VaultMeta): string {

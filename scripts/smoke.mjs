@@ -56,15 +56,15 @@ try {
   const input = await page.$('input[type="file"]')
   await input.uploadFile(source)
   await page.waitForFunction(
-    () => document.querySelectorAll('.files li').length === 1,
+    () => document.querySelectorAll('.listing .row').length === 1,
     { timeout: 20000 },
   )
-  const listed = await page.$eval('.files li .name', (element) => element.textContent)
+  const listed = await page.$eval('.listing .row .name', (element) => element.textContent)
   if (listed !== 'secret.txt') failures.push(`expected secret.txt in the list, got ${listed}`)
   console.log('encrypted secret.txt into the vault')
 
   // --- the viewer decrypts and renders it ---
-  await page.click('.files li .name')
+  await page.click('.listing .row .name')
   await page.waitForSelector('.viewer-body pre', { timeout: 20000 })
   const previewed = await page.$eval('.viewer-body pre', (element) => element.textContent)
   if (previewed !== CONTENT) failures.push(`viewer showed ${JSON.stringify(previewed)}`)
@@ -85,7 +85,7 @@ try {
     throw new Error(`no button labelled ${label}`)
   }
 
-  await page.click('.files li .name')
+  await page.click('.listing .row .name')
   await page.waitForSelector('.viewer-body pre', { timeout: 20000 })
   await clickButton('Edit')
   await page.waitForSelector('textarea.editor', { timeout: 20000 })
@@ -97,10 +97,10 @@ try {
   await clickButton('Save as new version')
 
   await page.waitForSelector('.dropzone', { timeout: 20000 })
-  await page.waitForFunction(() => document.querySelectorAll('.files li').length === 1, {
+  await page.waitForFunction(() => document.querySelectorAll('.listing .row').length === 1, {
     timeout: 20000,
   })
-  await page.click('.files li .name')
+  await page.click('.listing .row .name')
   await page.waitForSelector('.viewer-body pre', { timeout: 20000 })
   const afterEdit = await page.$eval('.viewer-body pre', (element) => element.textContent)
   if (afterEdit !== `${CONTENT} EDITED`) failures.push(`after edit the viewer showed ${JSON.stringify(afterEdit)}`)
@@ -108,16 +108,54 @@ try {
 
   await clickButton('Revert')
   await page.waitForSelector('.dropzone', { timeout: 20000 })
-  await page.waitForFunction(() => document.querySelectorAll('.files li').length === 1, {
+  await page.waitForFunction(() => document.querySelectorAll('.listing .row').length === 1, {
     timeout: 20000,
   })
-  await page.click('.files li .name')
+  await page.click('.listing .row .name')
   await page.waitForSelector('.viewer-body pre', { timeout: 20000 })
   const afterRevert = await page.$eval('.viewer-body pre', (element) => element.textContent)
   if (afterRevert !== CONTENT) failures.push(`after revert the viewer showed ${JSON.stringify(afterRevert)}`)
   await page.keyboard.press('Escape')
   await page.waitForSelector('.dropzone', { timeout: 20000 })
   console.log('reverted to the original')
+
+  // --- folders: create, open, move a file in ---
+  await clickButton('New folder')
+  await page.waitForSelector('input[placeholder="Folder name"]', { timeout: 20000 })
+  await page.type('input[placeholder="Folder name"]', 'Photos')
+  await clickButton('Create')
+  await page.waitForSelector('.listing .folder-row', { timeout: 20000 })
+  console.log('created a folder')
+
+  await page.click('.listing .folder-row .name')
+  await page.waitForSelector('.crumb', { timeout: 20000 })
+  const insideNewFolder = await page.$$eval('.listing .row', (rows) => rows.length)
+  if (insideNewFolder !== 0) failures.push(`expected an empty folder, found ${insideNewFolder} rows`)
+
+  await page.click('.crumb button')
+  await page.waitForSelector('.listing .row:not(.folder-row)', { timeout: 20000 })
+
+  await clickButton('Move')
+  await page.waitForSelector('.row-actions select', { timeout: 20000 })
+  const targets = await page.$$eval('.row-actions select option', (options) =>
+    options.map((option) => option.value),
+  )
+  const target = targets.find((value) => value !== '' && value !== 'root')
+  if (!target) throw new Error('no folder to move into')
+  await page.select('.row-actions select', target)
+  await page.waitForFunction(
+    () => document.querySelectorAll('.listing .row:not(.folder-row)').length === 0,
+    { timeout: 20000 },
+  )
+
+  await page.click('.listing .folder-row .name')
+  await page.waitForSelector('.listing .row:not(.folder-row)', { timeout: 20000 })
+  const moved = await page.$eval('.listing .row .name', (element) => element.textContent)
+  if (moved !== 'secret.txt') failures.push(`expected secret.txt in the folder, got ${moved}`)
+  console.log('moved secret.txt into the folder')
+
+  await page.click('.crumb button')
+  await page.waitForSelector('.dropzone', { timeout: 20000 })
 
   // --- the plaintext must not be sitting in the page or in storage ---
   const leaked = await page.evaluate(async (marker) => {
@@ -138,7 +176,7 @@ try {
   await page.waitForSelector('input[type="password"]', { timeout: 20000 })
   await page.type('input[type="password"]', PASSWORD)
   await page.click('button[type="submit"]')
-  await page.waitForSelector('.files li', { timeout: 20000 })
+  await page.waitForSelector('.listing .row', { timeout: 20000 })
   console.log('locked and unlocked again')
 
   // --- a wrong password must be refused ---

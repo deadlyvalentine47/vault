@@ -136,11 +136,12 @@ describe('index', () => {
   it('round-trips the file tree', async () => {
     const { vaultKey } = await createVault('pw', TEST_PARAMS)
     const index: VaultIndex = {
-      version: 1,
+      version: 2,
       entries: [
-        { id: 'a1', name: 'holiday.jpg', size: 1234, mtime: 1700000000000, mime: 'image/jpeg', chunkSize: 1024, chunkCount: 2 },
-        { id: 'b2', name: 'notes.txt', size: 12, mtime: 1700000001000, mime: 'text/plain', chunkSize: 1024, chunkCount: 1 },
+        { id: 'a1', name: 'holiday.jpg', size: 1234, mtime: 1700000000000, mime: 'image/jpeg', chunkSize: 1024, chunkCount: 2, folderId: null },
+        { id: 'b2', name: 'notes.txt', size: 12, mtime: 1700000001000, mime: 'text/plain', chunkSize: 1024, chunkCount: 1, folderId: 'f1' },
       ],
+      folders: [{ id: 'f1', name: 'Photos', parentId: null }],
     }
     const blob = await encryptIndex(index, vaultKey)
     const restored = await decryptIndex(blob, vaultKey)
@@ -149,7 +150,7 @@ describe('index', () => {
 
   it('rejects a tampered index', async () => {
     const { vaultKey } = await createVault('pw', TEST_PARAMS)
-    const blob = await encryptIndex({ version: 1, entries: [] }, vaultKey)
+    const blob = await encryptIndex({ version: 2, entries: [], folders: [] }, vaultKey)
     blob[20] ^= 0xff
     await expect(decryptIndex(blob, vaultKey)).rejects.toThrow(DecryptionError)
   })
