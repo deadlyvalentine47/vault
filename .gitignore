@@ -26,3 +26,8 @@ dist-ssr
 # Rust
 src-tauri/target
 src-tauri/gen
+
+# Never commit signing material
+*.keystore
+*.jks
+keystore.properties

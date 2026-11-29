@@ -108,22 +108,35 @@ jobs:
       - name: Require signing for a release build
         if: ${{ steps.signing.outputs.enabled != 'true' && inputs.build_type == 'release' }}
         run: |
-          echo "::error::build_type=release requires signing secrets; missing: ${{ steps.signing.outputs.missing }}"
+          echo "::error::build_type=release needs all four signing secrets; missing: ${{ steps.signing.outputs.missing }}"
           exit 1
 
-      # Tauri reads signing from the environment, not from flags.
-      - name: Build release APK
-        if: ${{ steps.signing.outputs.enabled == 'true' && inputs.build_type == 'release' }}
+      # Tauri reads no environment variables for Android signing. It reads
+      # keystore.properties plus a signingConfigs block in the generated Gradle
+      # file, and that project is regenerated on every run, so both are written
+      # here. Doing it through env vars produced an unsigned APK that Android
+      # refused to install.
+      - name: Configure release signing
+        if: ${{ steps.signing.outputs.enabled == 'true' }}
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          TAURI_ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/vault.keystore
-          TAURI_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          TAURI_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          TAURI_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEYSTORE_PATH: ${{ runner.temp }}/vault.keystore
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$TAURI_ANDROID_KEYSTORE_PATH"
-          npx tauri android build --apk --target aarch64
-          rm -f "$TAURI_ANDROID_KEYSTORE_PATH"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+
+          cd src-tauri/gen/android
+          printf 'keyAlias=%s\npassword=%s\nstoreFile=%s\n' \
+            "$KEY_ALIAS" "$KEY_PASSWORD" "$KEYSTORE_PATH" > keystore.properties
+
+          python3 ../../../.github/scripts/sign-android.py .
+
+      - name: Build release APK
+        if: ${{ steps.signing.outputs.enabled == 'true' && inputs.build_type == 'release' }}
+        run: npx tauri android build --apk --target aarch64
 
       # A debug APK installs and runs; that is what the sharing flow is tested
       # with on a real phone.
@@ -147,6 +160,14 @@ jobs:
           cp "$APK" out/vault-arm64.apk
           ls -lh out
           echo "APK size: $(du -h out/vault-arm64.apk | cut -f1)"
+
+      # An unsigned APK installs nowhere. This fails the job rather than
+      # publishing one, which is how an unsigned release reached a phone before.
+      - name: Verify the APK is signed
+        run: |
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          test -n "$APKSIGNER" || { echo "::error::apksigner not found"; exit 1; }
+          "$APKSIGNER" verify --print-certs out/vault-arm64.apk
 
       - uses: actions/upload-artifact@v5
         with:
