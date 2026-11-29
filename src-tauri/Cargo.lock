@@ -4574,6 +4574,7 @@ dependencies = [
  "fs2",
  "igd-next",
  "log",
+ "regex",
  "rfd",
  "serde",
  "serde_json",
@@ -4584,6 +4585,8 @@ dependencies = [
  "tauri-plugin-log",
  "tokio",
  "tower",
+ "url",
+ "urlpattern",
 ]
 
 [[package]]

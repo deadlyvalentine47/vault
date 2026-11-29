@@ -44,3 +44,7 @@ strip = true
 
 [dev-dependencies]
 tower = { version = "0.5.3", features = ["util"] }
+# Used to prove the http scope accepts the URLs a share link produces.
+urlpattern = "0.6"
+url = "2"
+regex = "1"
