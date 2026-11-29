@@ -495,6 +495,54 @@ code {
   max-width: 30rem;
 }
 
+.card.wide {
+  max-width: 44rem;
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.card.start {
+  max-width: 26rem;
+}
+
+.card.start button {
+  width: 100%;
+}
+
+.badge {
+  align-self: flex-start;
+  font-size: 0.8rem;
+  font-family: var(--mono);
+  color: var(--muted);
+  background: var(--surface-2);
+  border-radius: 999px;
+  padding: 0.2rem 0.65rem;
+}
+
+p.small {
+  font-size: 0.82rem;
+}
+
+.card form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  align-items: stretch;
+}
+
+.card form label {
+  width: 100%;
+}
+
+.toolbar.in-card {
+  margin-top: 0.2rem;
+}
+
 /* Viewer */
 
 .viewer {

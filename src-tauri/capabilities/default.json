@@ -1,12 +1,20 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "No plugin permissions. All filesystem access goes through the app's own commands, which confine every path to the vault directory.",
+  "description": "No plugin permissions beyond logging and HTTP for a LAN share. All filesystem access goes through the app's own commands, which confine every path to the vault directory.",
   "windows": [
     "main"
   ],
   "permissions": [
     "core:default",
-    "log:default"
+    "log:default",
+    {
+      "identifier": "http:default",
+      "allow": [
+        { "url": "http://localhost:*" },
+        { "url": "http://127.0.0.1:*" },
+        { "url": "http://**" }
+      ]
+    }
   ]
 }

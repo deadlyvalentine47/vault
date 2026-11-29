@@ -19,6 +19,8 @@ export class WrongPasswordError extends Error {
 
 export interface VaultMeta {
   formatVersion: number
+  // Absent only in a vault written before accounts existed.
+  account?: { name: string }
   kdf: { algo: 'scrypt'; N: number; r: number; p: number; salt: string }
   verifier: string
   vaultKey: string
@@ -53,21 +55,24 @@ export interface VaultIndex {
 
 export async function createVault(
   password: string,
+  accountName: string,
   params: ScryptParams = SCRYPT_PARAMS,
 ): Promise<{ meta: VaultMeta; vaultKey: Uint8Array }> {
   const vaultKey = randomBytes(KEY_BYTES)
-  return { meta: await wrapVaultKey(vaultKey, password, params), vaultKey }
+  return { meta: await wrapVaultKey(vaultKey, password, accountName, params), vaultKey }
 }
 
 // Produces the public metadata for a vault key under a given password. The
-// key itself is never written down: only this wrapped copy is.
+// key itself is never written down: only this wrapped copy is. The account
+// name is part of the derivation, so the pair is the credential.
 export async function wrapVaultKey(
   vaultKey: Uint8Array,
   password: string,
+  accountName: string,
   params: ScryptParams = SCRYPT_PARAMS,
 ): Promise<VaultMeta> {
   const salt = randomBytes(SALT_BYTES)
-  const kek = await deriveKek(password, salt, params)
+  const kek = await deriveKek(password, salt, params, accountName)
 
   const verifierNonce = randomBytes(NONCE_BYTES)
   const verifier = await aead.encrypt(kek, verifierNonce, VERIFIER_VALUE, VERIFIER_AAD)
@@ -77,6 +82,7 @@ export async function wrapVaultKey(
 
   return {
     formatVersion: VAULT_FORMAT_VERSION,
+    account: { name: accountName },
     kdf: { algo: 'scrypt', ...params, salt: toBase64(salt) },
     verifier: toBase64(concatBytes(verifierNonce, verifier)),
     vaultKey: toBase64(concatBytes(keyNonce, wrappedKey)),
@@ -85,7 +91,8 @@ export async function wrapVaultKey(
 
 export async function unlockVault(password: string, meta: VaultMeta): Promise<Uint8Array> {
   const salt = fromBase64(meta.kdf.salt)
-  const kek = await deriveKek(password, salt, meta.kdf as ScryptParams)
+  // No account block means a vault from before accounts existed.
+  const kek = await deriveKek(password, salt, meta.kdf as ScryptParams, meta.account?.name)
 
   const verifier = fromBase64(meta.verifier)
   let plain: Uint8Array
@@ -109,7 +116,7 @@ export async function changePassword(
   params: ScryptParams = SCRYPT_PARAMS,
 ): Promise<VaultMeta> {
   const vaultKey = await unlockVault(oldPassword, meta)
-  return wrapVaultKey(vaultKey, newPassword, params)
+  return wrapVaultKey(vaultKey, newPassword, meta.account?.name ?? '', params)
 }
 
 export async function encryptIndex(index: VaultIndex, vaultKey: Uint8Array): Promise<Uint8Array> {

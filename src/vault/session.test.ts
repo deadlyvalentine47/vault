@@ -14,7 +14,7 @@ describe('vault session', () => {
 
   beforeAll(async () => {
     storage = new MemoryStorage()
-    session = await VaultSession.create(storage, PASSWORD)
+    session = await VaultSession.create(storage, PASSWORD, 'tester')
   })
 
   it('writes the metadata and the index on disk', async () => {
@@ -90,7 +90,7 @@ describe('vault session', () => {
 
   it('changes the master password without touching the files', async () => {
     const local = new MemoryStorage()
-    const localSession = await VaultSession.create(local, 'old password')
+    const localSession = await VaultSession.create(local, 'old password', 'tester')
     const data = new TextEncoder().encode(SECRET)
     const entry = await localSession.addFile({ name: 'kept.txt', mime: 'text/plain', data })
 
@@ -103,7 +103,7 @@ describe('vault session', () => {
 
   it('wipes the key when locked', async () => {
     const local = new MemoryStorage()
-    const localSession = await VaultSession.create(local, PASSWORD)
+    const localSession = await VaultSession.create(local, PASSWORD, 'tester')
     const data = new TextEncoder().encode(SECRET)
     await localSession.addFile({ name: 'x.txt', mime: 'text/plain', data })
     localSession.lock()
@@ -114,7 +114,7 @@ describe('vault session', () => {
 describe('editing keeps every version', () => {
   it('stores an edit as a new entry and hides the one it replaced', async () => {
     const storage = new MemoryStorage()
-    const session = await VaultSession.create(storage, PASSWORD)
+    const session = await VaultSession.create(storage, PASSWORD, 'tester')
     const original = await session.addFile({
       name: 'notes.md',
       mime: 'text/markdown',
@@ -133,7 +133,7 @@ describe('editing keeps every version', () => {
 
   it('leaves the original readable on disk', async () => {
     const storage = new MemoryStorage()
-    const session = await VaultSession.create(storage, PASSWORD)
+    const session = await VaultSession.create(storage, PASSWORD, 'tester')
     const original = await session.addFile({
       name: 'notes.md',
       mime: 'text/markdown',
@@ -146,7 +146,7 @@ describe('editing keeps every version', () => {
 
   it('lists the whole history oldest first', async () => {
     const storage = new MemoryStorage()
-    const session = await VaultSession.create(storage, PASSWORD)
+    const session = await VaultSession.create(storage, PASSWORD, 'tester')
     const first = await session.addFile({
       name: 'a.txt',
       mime: 'text/plain',
@@ -161,7 +161,7 @@ describe('editing keeps every version', () => {
 
   it('reverts by deleting the new version', async () => {
     const storage = new MemoryStorage()
-    const session = await VaultSession.create(storage, PASSWORD)
+    const session = await VaultSession.create(storage, PASSWORD, 'tester')
     const original = await session.addFile({
       name: 'notes.md',
       mime: 'text/markdown',
@@ -178,7 +178,7 @@ describe('editing keeps every version', () => {
 
   it('survives a lock and unlock with the version chain intact', async () => {
     const storage = new MemoryStorage()
-    const session = await VaultSession.create(storage, PASSWORD)
+    const session = await VaultSession.create(storage, PASSWORD, 'tester')
     const original = await session.addFile({
       name: 'notes.md',
       mime: 'text/markdown',
@@ -197,7 +197,7 @@ describe('editing keeps every version', () => {
 describe('folders', () => {
   async function fresh() {
     const storage = new MemoryStorage()
-    const session = await VaultSession.create(storage, PASSWORD)
+    const session = await VaultSession.create(storage, PASSWORD, 'tester')
     return { storage, session }
   }
 
@@ -322,7 +322,7 @@ describe('folders', () => {
 
   it('opens a vault written before folders existed', async () => {
     const storage = new MemoryStorage()
-    const session = await VaultSession.create(storage, PASSWORD)
+    const session = await VaultSession.create(storage, PASSWORD, 'tester')
     const entry = await session.addFile(file('legacy.txt'))
 
     // Rewrite the index in the old shape: no folders array, no folderId.
@@ -373,7 +373,7 @@ describe('range reads', () => {
 
   async function vaultWith(size: number) {
     const storage = new MemoryStorage()
-    const session = await VaultSession.create(storage, PASSWORD)
+    const session = await VaultSession.create(storage, PASSWORD, 'tester')
     const plaintext = makeFile(size)
     const entry = await session.addFile({
       name: 'range.bin',

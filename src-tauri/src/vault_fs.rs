@@ -47,12 +47,81 @@ pub(crate) fn vault_root_for_serve(app: &AppHandle) -> Result<PathBuf, String> {
   vault_root(app)
 }
 
+pub(crate) fn resolve_for_write_for_serve(
+  root: &Path,
+  relative: &str,
+) -> Result<PathBuf, String> {
+  resolve_for_write(root, relative)
+}
+
 pub(crate) fn read_range_for_serve(
   file: &mut std::fs::File,
   offset: u64,
   length: u64,
 ) -> Result<Vec<u8>, String> {
   read_range(file, offset, length)
+}
+
+// Small named files next to the app's config, used for the per-device account
+// list. Only a plain file name is allowed, so this cannot be pointed
+// elsewhere.
+fn config_path(dir: &Path, name: &str) -> Result<PathBuf, String> {
+  if name.is_empty()
+    || name.contains('/')
+    || name.contains('\\')
+    || name.contains("..")
+    || name.starts_with('.')
+  {
+    return Err("invalid config name".into());
+  }
+  Ok(dir.join(name))
+}
+
+#[tauri::command]
+pub fn config_read(app: AppHandle, name: String) -> Result<Option<String>, String> {
+  let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+  let path = config_path(&dir, &name)?;
+  match std::fs::read_to_string(&path) {
+    Ok(text) => Ok(Some(text)),
+    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+    Err(error) => Err(error.to_string()),
+  }
+}
+
+#[tauri::command]
+pub fn config_write(app: AppHandle, name: String, value: String) -> Result<(), String> {
+  let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+  std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+  let path = config_path(&dir, &name)?;
+  let temp = path.with_extension("tmp");
+  std::fs::write(&temp, value.as_bytes()).map_err(|e| e.to_string())?;
+  std::fs::rename(&temp, &path).map_err(|e| e.to_string())
+}
+
+// A stable folder for a new account, derived from its name.
+#[tauri::command]
+pub fn default_account_path(app: AppHandle, name: String) -> Result<String, String> {
+  let slug: String = name
+    .chars()
+    .map(|c| {
+      if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+        c.to_ascii_lowercase()
+      } else {
+        '-'
+      }
+    })
+    .collect();
+  let slug = slug.trim_matches('-').to_string();
+  if slug.is_empty() {
+    return Err("the account name needs at least one letter or number".into());
+  }
+  let dir = app
+    .path()
+    .app_data_dir()
+    .map_err(|e| e.to_string())?
+    .join("accounts")
+    .join(slug);
+  Ok(dir.to_string_lossy().to_string())
 }
 
 // Deliberately takes an absolute path: the user is choosing a folder, the same

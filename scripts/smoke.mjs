@@ -42,8 +42,20 @@ try {
 
   await page.goto(URL, { waitUntil: 'networkidle0' })
 
+  // --- the start screen offers local and remote ---
+  await page.waitForSelector('.card.start', { timeout: 20000 })
+  const options = await page.$$eval('.card.start button', (buttons) =>
+    buttons.map((button) => button.textContent?.trim()),
+  )
+  if (!options.includes('Local account') || !options.includes('Connect to server')) {
+    failures.push(`start screen offered ${JSON.stringify(options)}`)
+  }
+  await page.click('.card.start button')
+  console.log('start screen offered both options')
+
   // --- create the vault ---
   await page.waitForSelector('input[type="password"]')
+  await page.type('input[type="text"]', 'tester')
   const passwords = await page.$$('input[type="password"]')
   await passwords[0].type(PASSWORD)
   await passwords[1].type(PASSWORD)
@@ -172,7 +184,9 @@ try {
   if (leaked) failures.push('the plaintext is present in browser storage')
 
   // --- lock, then unlock again ---
-  await page.click('button.ghost')
+  await clickButton('Lock')
+  await page.waitForSelector('.card.start', { timeout: 20000 })
+  await page.click('.card.start button')
   await page.waitForSelector('input[type="password"]', { timeout: 20000 })
   await page.type('input[type="password"]', PASSWORD)
   await page.click('button[type="submit"]')
@@ -180,7 +194,9 @@ try {
   console.log('locked and unlocked again')
 
   // --- a wrong password must be refused ---
-  await page.click('button.ghost')
+  await clickButton('Lock')
+  await page.waitForSelector('.card.start', { timeout: 20000 })
+  await page.click('.card.start button')
   await page.waitForSelector('input[type="password"]', { timeout: 20000 })
   await page.type('input[type="password"]', 'not the password')
   await page.click('button[type="submit"]')

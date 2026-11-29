@@ -58,12 +58,22 @@ export class VaultSession {
     this.index = index
   }
 
-  static async create(storage: VaultStorage, password: string): Promise<VaultSession> {
-    const { meta, vaultKey } = await createVault(password)
+  static async create(
+    storage: VaultStorage,
+    password: string,
+    accountName: string,
+  ): Promise<VaultSession> {
+    const { meta, vaultKey } = await createVault(password, accountName)
     await storage.write(VAULT_META_FILE, utf8ToBytes(serializeMeta(meta)))
     const index: VaultIndex = { version: 2, entries: [], folders: [] }
     await storage.write(VAULT_INDEX_FILE, await encryptIndex(index, vaultKey))
     return new VaultSession(storage, meta, vaultKey, index)
+  }
+
+  // The account this vault belongs to. Empty only for a vault written before
+  // accounts existed.
+  accountName(): string {
+    return this.meta.account?.name ?? ''
   }
 
   static async unlock(storage: VaultStorage, password: string): Promise<VaultSession> {
@@ -310,7 +320,7 @@ export class VaultSession {
   }
 
   async changePassword(newPassword: string): Promise<void> {
-    this.meta = await wrapVaultKey(this.key, newPassword)
+    this.meta = await wrapVaultKey(this.key, newPassword, this.accountName())
     await this.storage.write(VAULT_META_FILE, utf8ToBytes(serializeMeta(this.meta)))
   }
 

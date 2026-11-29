@@ -94,17 +94,32 @@ export interface ScryptParams {
 
 export const SCRYPT_PARAMS: ScryptParams = { N: 1 << 17, r: 8, p: 1 }
 
+// The account name is bound into the key derivation, so unlocking needs the
+// right pair: the right password under a different account name derives a
+// different key and fails. It is mixed in *after* scrypt rather than used as
+// the scrypt salt, because a salt the attacker already knows (the name) buys
+// nothing against precomputation; the random salt stored beside it does.
+// A vault written before accounts existed has no name, and skips this step.
 export async function deriveKek(
   password: string,
   salt: Uint8Array,
   params: ScryptParams = SCRYPT_PARAMS,
+  accountName?: string,
 ): Promise<Uint8Array> {
-  return scryptAsync(utf8ToBytes(password), salt, {
+  const base = await scryptAsync(utf8ToBytes(password), salt, {
     N: params.N,
     r: params.r,
     p: params.p,
     dkLen: KEY_BYTES,
   })
+  if (accountName === undefined) return base
+  return hkdf(
+    sha256,
+    base,
+    salt,
+    concatBytes(utf8ToBytes('vault-kek-v2'), new Uint8Array([0]), utf8ToBytes(accountName)),
+    KEY_BYTES,
+  )
 }
 
 export function deriveChunkKey(

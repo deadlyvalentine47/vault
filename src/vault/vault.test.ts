@@ -24,35 +24,59 @@ function bytes(length: number, seed = 0): Uint8Array {
 
 describe('master password and vault key', () => {
   it('unlocks to the same vault key it was created with', async () => {
-    const { meta, vaultKey } = await createVault('correct horse battery staple', TEST_PARAMS)
+    const { meta, vaultKey } = await createVault('correct horse battery staple', 'alice', TEST_PARAMS)
     const unlocked = await unlockVault('correct horse battery staple', meta)
     expect(unlocked).toEqual(vaultKey)
   })
 
   it('rejects a wrong password', async () => {
-    const { meta } = await createVault('correct horse battery staple', TEST_PARAMS)
+    const { meta } = await createVault('correct horse battery staple', 'alice', TEST_PARAMS)
     await expect(unlockVault('correct horse battery stapl', meta)).rejects.toThrow(WrongPasswordError)
     await expect(unlockVault('', meta)).rejects.toThrow(WrongPasswordError)
   })
 
   it('records the salt and the work factors in the metadata', async () => {
-    const { meta } = await createVault('pw', TEST_PARAMS)
+    const { meta } = await createVault('pw', 'alice', TEST_PARAMS)
     expect(meta.kdf.algo).toBe('scrypt')
     expect(meta.kdf.N).toBe(TEST_PARAMS.N)
     expect(meta.kdf.r).toBe(TEST_PARAMS.r)
     expect(meta.kdf.p).toBe(TEST_PARAMS.p)
     expect(meta.kdf.salt.length).toBeGreaterThan(0)
+    expect(meta.account).toEqual({ name: 'alice' })
+  })
+
+  it('binds the account name into the key, so the pair is the credential', async () => {
+    const { meta } = await createVault('same password', 'alice', TEST_PARAMS)
+
+    // The right password under the right name opens it.
+    await expect(unlockVault('same password', meta)).resolves.toBeInstanceOf(Uint8Array)
+
+    // The right password under a different name does not.
+    const renamed = { ...meta, account: { name: 'bob' } }
+    await expect(unlockVault('same password', renamed)).rejects.toThrow(WrongPasswordError)
+
+    // And the name alone is not enough either.
+    await expect(unlockVault('wrong password', meta)).rejects.toThrow(WrongPasswordError)
+  })
+
+  it('gives two accounts with the same password different keys', async () => {
+    const alice = await createVault('same password', 'alice', TEST_PARAMS)
+    const bob = await createVault('same password', 'bob', TEST_PARAMS)
+    expect(alice.meta.kdf.salt).not.toBe(bob.meta.kdf.salt)
+    expect(alice.meta.vaultKey).not.toBe(bob.meta.vaultKey)
+    await expect(unlockVault('same password', alice.meta)).resolves.toEqual(alice.vaultKey)
+    await expect(unlockVault('same password', bob.meta)).resolves.toEqual(bob.vaultKey)
   })
 
   it('uses a different salt for every vault', async () => {
-    const first = await createVault('pw', TEST_PARAMS)
-    const second = await createVault('pw', TEST_PARAMS)
+    const first = await createVault('pw', 'alice', TEST_PARAMS)
+    const second = await createVault('pw', 'alice', TEST_PARAMS)
     expect(first.meta.kdf.salt).not.toBe(second.meta.kdf.salt)
     expect(first.meta.vaultKey).not.toBe(second.meta.vaultKey)
   })
 
   it('changes the password without touching the vault key', async () => {
-    const { meta, vaultKey } = await createVault('old password', TEST_PARAMS)
+    const { meta, vaultKey } = await createVault('old password', 'alice', TEST_PARAMS)
     const updated = await changePassword(meta, 'old password', 'new password', TEST_PARAMS)
 
     await expect(unlockVault('old password', updated)).rejects.toThrow(WrongPasswordError)
@@ -63,7 +87,7 @@ describe('master password and vault key', () => {
 
 describe('blob format', () => {
   it('round-trips content of every size that matters', async () => {
-    const { vaultKey } = await createVault('pw', TEST_PARAMS)
+    const { vaultKey } = await createVault('pw', 'alice', TEST_PARAMS)
     const chunkSize = 1024
     const sizes = [0, 1, 1023, 1024, 1025, 4096, 4097]
 
@@ -91,21 +115,21 @@ describe('blob format', () => {
   })
 
   it('rejects a tampered ciphertext', async () => {
-    const { vaultKey } = await createVault('pw', TEST_PARAMS)
+    const { vaultKey } = await createVault('pw', 'alice', TEST_PARAMS)
     const { header, chunks } = await encryptBuffer(bytes(2048), vaultKey, 1024)
     chunks[0][0] ^= 0xff
     await expect(decryptBuffer(header, chunks, vaultKey)).rejects.toThrow(DecryptionError)
   })
 
   it('rejects a tampered header', async () => {
-    const { vaultKey } = await createVault('pw', TEST_PARAMS)
+    const { vaultKey } = await createVault('pw', 'alice', TEST_PARAMS)
     const { header, chunks } = await encryptBuffer(bytes(2048), vaultKey, 1024)
     header[30] ^= 0xff
     await expect(decryptBuffer(header, chunks, vaultKey)).rejects.toThrow(DecryptionError)
   })
 
   it('rejects a chunk swapped in from another file', async () => {
-    const { vaultKey } = await createVault('pw', TEST_PARAMS)
+    const { vaultKey } = await createVault('pw', 'alice', TEST_PARAMS)
     const first = await encryptBuffer(bytes(2048, 1), vaultKey, 1024)
     const second = await encryptBuffer(bytes(2048, 2), vaultKey, 1024)
     first.chunks[0] = second.chunks[0]
@@ -113,14 +137,14 @@ describe('blob format', () => {
   })
 
   it('rejects a blob opened with the wrong vault key', async () => {
-    const first = await createVault('pw', TEST_PARAMS)
-    const second = await createVault('pw', TEST_PARAMS)
+    const first = await createVault('pw', 'alice', TEST_PARAMS)
+    const second = await createVault('pw', 'alice', TEST_PARAMS)
     const { header, chunks } = await encryptBuffer(bytes(512), first.vaultKey, 1024)
     await expect(decryptBuffer(header, chunks, second.vaultKey)).rejects.toThrow(DecryptionError)
   })
 
   it('parses the header it wrote', async () => {
-    const { vaultKey } = await createVault('pw', TEST_PARAMS)
+    const { vaultKey } = await createVault('pw', 'alice', TEST_PARAMS)
     const plaintext = bytes(3000)
     const { header, chunks } = await encryptBuffer(plaintext, vaultKey, 1024)
     const parsed = parseHeader(header)
@@ -134,7 +158,7 @@ describe('blob format', () => {
 
 describe('index', () => {
   it('round-trips the file tree', async () => {
-    const { vaultKey } = await createVault('pw', TEST_PARAMS)
+    const { vaultKey } = await createVault('pw', 'alice', TEST_PARAMS)
     const index: VaultIndex = {
       version: 2,
       entries: [
@@ -149,7 +173,7 @@ describe('index', () => {
   })
 
   it('rejects a tampered index', async () => {
-    const { vaultKey } = await createVault('pw', TEST_PARAMS)
+    const { vaultKey } = await createVault('pw', 'alice', TEST_PARAMS)
     const blob = await encryptIndex({ version: 2, entries: [], folders: [] }, vaultKey)
     blob[20] ^= 0xff
     await expect(decryptIndex(blob, vaultKey)).rejects.toThrow(DecryptionError)

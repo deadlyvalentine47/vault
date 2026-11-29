@@ -75,7 +75,12 @@ pub struct ServeManager(pub Mutex<Option<ServeHandle>>);
 pub fn router(state: ServeState) -> Router {
   Router::new()
     .route("/", get(index_page))
-    .route("/v/{*path}", get(serve_file))
+    .route(
+      "/v/{*path}",
+      get(serve_file).put(write_file).delete(delete_file),
+    )
+    .route("/api/stat/{*path}", get(stat_file))
+    .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024 * 1024))
     .with_state(state)
 }
 
@@ -179,6 +184,95 @@ async fn serve_file(
     }
   }
   response
+}
+
+// The server only ever handles ciphertext, so a client can push an encrypted
+// blob here without the key ever leaving the client.
+async fn write_file(
+  State(state): State<ServeState>,
+  AxumPath(path): AxumPath<String>,
+  Query(query): Query<HashMap<String, String>>,
+  headers: HeaderMap,
+  body: axum::body::Bytes,
+) -> Response {
+  if !authorised(&state, &query, &headers) {
+    return (StatusCode::UNAUTHORIZED, "unauthorised").into_response();
+  }
+  let full = match crate::vault_fs::resolve_for_write_for_serve(&state.root, &path) {
+    Ok(full) => full,
+    Err(error) => return (StatusCode::BAD_REQUEST, error).into_response(),
+  };
+  let name = match full.file_name() {
+    Some(name) => name.to_string_lossy().to_string(),
+    None => return (StatusCode::BAD_REQUEST, "invalid path").into_response(),
+  };
+  let temp = full.with_file_name(format!(".{name}.upload"));
+  if let Err(error) = std::fs::write(&temp, &body) {
+    return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
+  }
+  match std::fs::rename(&temp, &full) {
+    Ok(()) => StatusCode::NO_CONTENT.into_response(),
+    Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response(),
+  }
+}
+
+async fn delete_file(
+  State(state): State<ServeState>,
+  AxumPath(path): AxumPath<String>,
+  Query(query): Query<HashMap<String, String>>,
+  headers: HeaderMap,
+) -> Response {
+  if !authorised(&state, &query, &headers) {
+    return (StatusCode::UNAUTHORIZED, "unauthorised").into_response();
+  }
+  let full = match resolve(&state.root, &path) {
+    Ok(full) => full,
+    Err(error) => return (StatusCode::BAD_REQUEST, error).into_response(),
+  };
+  match std::fs::remove_file(&full) {
+    Ok(()) => StatusCode::NO_CONTENT.into_response(),
+    Err(_) => (StatusCode::NOT_FOUND, "not found").into_response(),
+  }
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StatResponse {
+  size: u64,
+  modified: u64,
+}
+
+async fn stat_file(
+  State(state): State<ServeState>,
+  AxumPath(path): AxumPath<String>,
+  Query(query): Query<HashMap<String, String>>,
+  headers: HeaderMap,
+) -> Response {
+  if !authorised(&state, &query, &headers) {
+    return (StatusCode::UNAUTHORIZED, "unauthorised").into_response();
+  }
+  let full = match resolve(&state.root, &path) {
+    Ok(full) => full,
+    Err(error) => return (StatusCode::BAD_REQUEST, error).into_response(),
+  };
+  let metadata = match std::fs::metadata(&full) {
+    Ok(metadata) => metadata,
+    Err(_) => return (StatusCode::NOT_FOUND, "not found").into_response(),
+  };
+  let modified = metadata
+    .modified()
+    .ok()
+    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+    .map(|duration| duration.as_millis() as u64)
+    .unwrap_or(0);
+  (
+    [(header::CONTENT_TYPE, "application/json")],
+    axum::Json(StatResponse {
+      size: metadata.len(),
+      modified,
+    }),
+  )
+    .into_response()
 }
 
 // The address other devices on the LAN should use. A UDP connect sends no

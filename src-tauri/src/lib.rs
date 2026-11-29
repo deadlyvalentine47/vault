@@ -5,6 +5,7 @@ mod vault_fs;
 pub fn run() {
   tauri::Builder::default()
     .manage(serve::ServeManager::default())
+    .plugin(tauri_plugin_http::init())
     .setup(|app| {
       if cfg!(debug_assertions) {
         app.handle().plugin(
@@ -25,6 +26,9 @@ pub fn run() {
       vault_fs::free_space,
       vault_fs::vault_location,
       vault_fs::set_vault_location,
+      vault_fs::config_read,
+      vault_fs::config_write,
+      vault_fs::default_account_path,
       serve::serve_start,
       serve::serve_stop,
       serve::serve_status,
