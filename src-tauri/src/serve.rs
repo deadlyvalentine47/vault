@@ -664,6 +664,52 @@ mod tests {
     (status, body, headers)
   }
 
+  // The whole path a guest takes: read the descriptor off disk, check the
+  // token, answer /info. This is where a client/server field mismatch turned
+  // into a 404 that looked exactly like "no such share".
+  #[tokio::test]
+  async fn a_share_descriptor_answers_share_info() {
+    let (root, state) = state("share-info");
+    let token = "guest-token";
+    std::fs::create_dir_all(root.join("shares")).unwrap();
+    std::fs::write(
+      root.join("shares/abc.access"),
+      format!(
+        r#"{{"version":1,"id":"abc","tokenHash":"{}","expiresAt":null,"permissions":{{"read":true,"write":false}},"salt":"c2FsdA==","files":["f1"]}}"#,
+        sha256_hex(token.as_bytes())
+      ),
+    )
+    .unwrap();
+
+    let (status, body, _) = get(state, &format!("/s/abc/info?t={token}"), None).await;
+    assert_eq!(
+      status,
+      StatusCode::OK,
+      "body: {}",
+      String::from_utf8_lossy(&body)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["salt"], "c2FsdA==");
+    assert_eq!(json["permissions"]["read"], true);
+    std::fs::remove_dir_all(&root).ok();
+  }
+
+  #[tokio::test]
+  async fn a_share_without_a_salt_is_not_found() {
+    // Guards against the client and the descriptor drifting apart again.
+    let (root, state) = state("share-no-salt");
+    std::fs::create_dir_all(root.join("shares")).unwrap();
+    std::fs::write(
+      root.join("shares/abc.access"),
+      r#"{"version":1,"id":"abc","tokenHash":"x","expiresAt":null,"permissions":{"read":true,"write":false},"files":[]}"#,
+    )
+    .unwrap();
+
+    let (status, _, _) = get(state, "/s/abc/info?t=x", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    std::fs::remove_dir_all(&root).ok();
+  }
+
   #[tokio::test]
   async fn serves_a_file_with_a_valid_token() {
     let (root, state) = state("valid");
@@ -791,4 +837,39 @@ mod tests {
     std::fs::remove_dir_all(&root).ok();
   }
 
+}
+
+#[cfg(test)]
+mod access_tests {
+  use super::ShareAccess;
+
+  // The shape the client writes. Keep this in step with ShareAccess in
+  // src/vault/share-link.ts: server and client disagreed on `salt`, which
+  // made every share 404 because deserialisation failed.
+  const SAMPLE: &str = r#"{
+    "version": 1,
+    "id": "b5fd73742bfa7ab3",
+    "tokenHash": "a509e680be1bbc37827f3b0d81a32aa2bed45d87a1a5d69a6150842d8b76b8dd",
+    "expiresAt": 1795959913033,
+    "permissions": { "read": true, "write": false },
+    "salt": "q83vY2FudGd1ZXNzaXRl",
+    "files": ["e321b73b4ddf8e797cf0140f1d68471a"]
+  }"#;
+
+  #[test]
+  fn parses_the_shape_the_client_writes() {
+    let access: ShareAccess = serde_json::from_str(SAMPLE).expect("access file must parse");
+    assert_eq!(access.salt, "q83vY2FudGd1ZXNzaXRl");
+    assert!(access.permissions.read);
+    assert!(!access.permissions.write);
+    assert_eq!(access.files.len(), 1);
+  }
+
+  #[test]
+  fn a_missing_salt_is_rejected() {
+    // This is what produced "could not reach the share (404)" on a guest:
+    // a parse failure looks identical to a share that does not exist.
+    let without = SAMPLE.replace("\"salt\": \"q83vY2FudGd1ZXNzaXRl\",", "");
+    assert!(serde_json::from_str::<ShareAccess>(&without).is_err());
+  }
 }

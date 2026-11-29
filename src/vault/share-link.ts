@@ -77,6 +77,12 @@ export interface ShareAccess {
   tokenHash: string
   expiresAt: number | null
   permissions: SharePermissions
+  /**
+   * KDF salt for the share password. Not a secret: a guest needs it before it
+   * can derive anything, so the server hands it over with the rest of the
+   * descriptor. Without it the server cannot answer /info at all.
+   */
+  salt: string
   files: string[]
 }
 

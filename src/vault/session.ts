@@ -308,6 +308,7 @@ export class VaultSession {
       tokenHash: tokenHash(token),
       expiresAt: input.expiresAt,
       permissions: input.permissions,
+      salt: toBase64(salt),
       files: files.map((entry) => entry.id),
     }
 

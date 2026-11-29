@@ -47,28 +47,63 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Android SDK and NDK
+      - name: Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: 'platforms;android-36 build-tools;36.0.0 ndk;27.0.12077973'
+          packages: 'platforms;android-36 build-tools;36.0.0'
 
-      - name: Expose the NDK
+      # Downloading a specific NDK was the largest fixed cost in this job
+      # (~1 GB). The runner image already ships one, so use it and only
+      # download when there is none.
+      - name: Locate the NDK
         run: |
-          echo "NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+          NDK=$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -1 || true)
+          if [ -z "$NDK" ]; then
+            sdkmanager --install "ndk;27.0.12077973"
+            NDK="$ANDROID_HOME/ndk/27.0.12077973"
+          fi
+          echo "NDK_HOME=$NDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
+          echo "using NDK $NDK"
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
 
+      # Keyed on the target and lockfile. A cache miss here is what makes a
+      # build take five minutes instead of two, so keep the key stable and
+      # keep saving even when a later step fails.
       - name: Rust cache
         uses: swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
+          key: android-arm64
+          cache-on-failure: true
 
-      # The Android project is generated, not committed, so this runs each time.
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('src-tauri/tauri.conf.json', 'src-tauri/Cargo.toml') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      # The Android project is generated, not committed. Caching it lets the
+      # Gradle configuration cache and the YAML patching below be skipped, and
+      # it is keyed on everything that shapes it, so a Tauri or config change
+      # regenerates instead of reusing something stale.
+      - name: Restore the Android project
+        id: project
+        uses: actions/cache/restore@v4
+        with:
+          path: src-tauri/gen/android
+          key: android-project-${{ hashFiles('src-tauri/tauri.conf.json', 'src-tauri/Cargo.toml', '.github/workflows/android.yml', '.github/scripts/sign-android.py') }}
+
       - name: Generate the Android project
+        if: steps.project.outputs.cache-hit != 'true'
         run: npx tauri android init --ci
 
       # All files access is what lets the vault live in /storage/emulated/0/Vault,
@@ -83,6 +118,26 @@ jobs:
             sed -i '0,/<application /s#<application #<application android:requestLegacyExternalStorage="true" #' "$MANIFEST"
           fi
           grep -E 'MANAGE_EXTERNAL_STORAGE|requestLegacyExternalStorage' "$MANIFEST"
+
+      # Saved before any signing material is written, so no secret reaches the
+      # cache. `gen/android/build` does not exist yet at this point either.
+      - name: Save the Android project
+        if: steps.project.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: src-tauri/gen/android
+          key: android-project-${{ hashFiles('src-tauri/tauri.conf.json', 'src-tauri/Cargo.toml', '.github/workflows/android.yml', '.github/scripts/sign-android.py') }}
+
+      - name: Turn on the Gradle caches
+        run: |
+          PROPS=src-tauri/gen/android/gradle.properties
+          grep -q 'org.gradle.caching' "$PROPS" || cat >> "$PROPS" <<'PROPS_EOF'
+          org.gradle.caching=true
+          org.gradle.parallel=true
+          org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
+          PROPS_EOF
+          grep org.gradle "$PROPS"
 
       - name: Check for signing secrets
         id: signing
