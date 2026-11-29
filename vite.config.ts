@@ -4,17 +4,20 @@ import { defineConfig } from 'vitest/config'
 // The app never talks to a network. In production the CSP is written into
 // index.html so the browser enforces it; in development it is left off,
 // because Vite's HMR needs a websocket and an inline bootstrap script.
+// frame-ancestors is deliberately absent: browsers ignore it when it arrives
+// through a <meta> tag and log an error. The Tauri build sends it as a header,
+// where it is honoured.
 const CSP = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' blob: data:",
+  "media-src 'self' blob:",
   "font-src 'self' data:",
   "connect-src 'none'",
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'none'",
-  "frame-ancestors 'none'",
 ].join('; ')
 
 function contentSecurityPolicy() {
