@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { AppShell, type View } from '../components/AppShell'
 import { aeadBackendName } from '../vault/crypto'
-import { getVaultLocation, pickFolder, setVaultLocation } from '../vault/location'
+import { getVaultLocation, pickFolder, platformKind, setVaultLocation, type PlatformKind } from '../vault/location'
 import type { VaultSession } from '../vault/session'
 
 interface Props {
@@ -30,6 +30,7 @@ export function SettingsScreen({ session, onNavigate, onLock }: Props) {
 
   const [location, setLocation] = useState<string | null>(null)
   const [target, setTarget] = useState('')
+  const [platform, setPlatform] = useState<PlatformKind>('desktop')
   const [moving, setMoving] = useState(false)
 
   useEffect(() => {
@@ -38,6 +39,7 @@ export function SettingsScreen({ session, onNavigate, onLock }: Props) {
 
   useEffect(() => {
     getVaultLocation().then(setLocation, () => setLocation(null))
+    platformKind().then(setPlatform, () => setPlatform('desktop'))
   }, [])
 
   async function changePassword(event: FormEvent) {
@@ -169,20 +171,22 @@ export function SettingsScreen({ session, onNavigate, onLock }: Props) {
                           placeholder="/mnt/storage/vault"
                           onChange={(event) => setTarget(event.target.value)}
                         />
-                        <button
-                          type="button"
-                          className="ghost"
-                          onClick={() =>
-                            void pickFolder().then(
-                              (picked) => {
-                                if (picked) setTarget(picked)
-                              },
-                              (caught) => setError(String(caught)),
-                            )
-                          }
-                        >
-                          Choose…
-                        </button>
+                        {platform === 'desktop' && (
+                          <button
+                            type="button"
+                            className="ghost"
+                            onClick={() =>
+                              void pickFolder().then(
+                                (picked) => {
+                                  if (picked) setTarget(picked)
+                                },
+                                (caught) => setError(String(caught)),
+                              )
+                            }
+                          >
+                            Choose…
+                          </button>
+                        )}
                       </div>
                     </div>
                     <button type="submit" disabled={moving || target.trim() === ''}>

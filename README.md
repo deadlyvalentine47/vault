@@ -238,9 +238,11 @@ rather than mid-import.
 **What survives uninstalling.** On desktop and Android, yes: the default lives
 outside the app and stays. Android needs All files access for that, which the
 APK declares; without the grant the folder is not writable and the app says so.
-On **iOS this is not achievable in-app**: the app's Documents folder is deleted
-with the app, so keeping a vault across a reinstall needs iCloud Drive or
-copying it out.
+The account form shows that path as a fixed, read-only value on Android, so the
+location is never a guess.
+
+On **iOS the app's Documents folder is deleted with the app**. That is a known,
+unresolved limitation: a vault on an iPhone does not survive uninstalling.
 
 ### Notes for the mobile builds
 

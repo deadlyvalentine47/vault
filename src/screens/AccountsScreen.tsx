@@ -235,15 +235,15 @@ export function AccountsScreen({ onOpen, onSession, onBack }: Props) {
             </label>
             <div className="field">
               <span className="field-label">Folder</span>
-              <div className="picker-row">
-                <input
-                  type="text"
-                  value={folder}
-                  spellCheck={false}
-                  placeholder={suggested || 'Leave empty to use the default folder'}
-                  onChange={(event) => setFolder(event.target.value)}
-                />
-                {platform === 'desktop' ? (
+              {platform === 'desktop' ? (
+                <div className="picker-row">
+                  <input
+                    type="text"
+                    value={folder}
+                    spellCheck={false}
+                    placeholder={suggested || 'Leave empty to use the default folder'}
+                    onChange={(event) => setFolder(event.target.value)}
+                  />
                   <button
                     type="button"
                     className="ghost"
@@ -258,25 +258,22 @@ export function AccountsScreen({ onOpen, onSession, onBack }: Props) {
                   >
                     Choose…
                   </button>
-                ) : null}
-              </div>
+                </div>
+              ) : (
+                <input type="text" value={suggested || 'Resolving the default folder…'} readOnly />
+              )}
             </div>
             <p className="muted small">
-              {folder.trim() === ''
-                ? `Leave empty to use ${suggested || 'the default folder'}.`
-                : `The vault will live in ${folder}.`}
+              {platform === 'desktop'
+                ? folder.trim() === ''
+                  ? `Leave empty to use ${suggested || 'the default folder'}.`
+                  : `The vault will live in ${folder}.`
+                : 'This is where the vault is stored on this device. It is fixed, so you always know where your data is.'}
             </p>
-            {platform !== 'desktop' && (
-              <p className="muted small">
-                On this platform the folder is chosen by the system: the vault goes to{' '}
-                <code>{accountRoot}</code>. Type a path to override it, or leave it empty.
-              </p>
-            )}
             <p className="muted small">
-              By default the vault lives in <code>Documents/Vault</code>, a folder you can see and
-              back up; on Android it is <code>/storage/emulated/0/Vault</code>, which needs All
-              files access. On iOS the app’s Documents folder is the closest there is, and iOS still
-              deletes it with the app unless the folder is in iCloud Drive.
+              On a computer the vault lives in <code>Documents/Vault</code>, a folder you can see and
+              back up. On Android it lives in <code>/storage/emulated/0/Vault</code>, outside the
+              app, so clearing app data or uninstalling does not touch it.
             </p>
             <p className="muted small">
               The account name is part of the key derivation: the same password under a different
