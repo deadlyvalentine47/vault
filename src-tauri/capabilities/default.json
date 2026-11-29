@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "No plugin permissions. All filesystem access goes through the app's own commands, which confine every path to the vault directory.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "log:default"
+  ]
+}

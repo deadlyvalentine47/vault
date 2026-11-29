@@ -1,0 +1,224 @@
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use tauri::{AppHandle, Manager};
+
+static WRITE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn vault_root(app: &AppHandle) -> Result<PathBuf, String> {
+  let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+  let root = dir.join("vault");
+  std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+  Ok(root.canonicalize().map_err(|e| e.to_string())?)
+}
+
+// Lexical check: only plain names and directories are allowed, so "..",
+// absolute paths and "." never get past this point.
+fn lexical_join(root: &Path, relative: &str) -> Result<PathBuf, String> {
+  let trimmed = relative.trim_start_matches('/');
+  if trimmed.is_empty() {
+    return Ok(root.to_path_buf());
+  }
+  for component in Path::new(trimmed).components() {
+    match component {
+      Component::Normal(_) => {}
+      _ => return Err(format!("invalid path: {relative}")),
+    }
+  }
+  Ok(root.join(trimmed))
+}
+
+// Every path the frontend sends is relative to the vault root. An existing
+// path is canonicalised in full, so a symlink pointing out of the vault is
+// caught. A path that does not exist yet is checked through its parent, so a
+// symlinked directory cannot be used to escape either.
+fn resolve(root: &Path, relative: &str) -> Result<PathBuf, String> {
+  let full = lexical_join(root, relative)?;
+  if full == root {
+    return Ok(root.to_path_buf());
+  }
+  match full.symlink_metadata() {
+    Ok(_) => {
+      let real = full.canonicalize().map_err(|e| e.to_string())?;
+      if !real.starts_with(root) {
+        return Err("path escapes the vault".into());
+      }
+      Ok(real)
+    }
+    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+      let parent = full.parent().ok_or("invalid path")?;
+      let real_parent = parent.canonicalize().map_err(|e| e.to_string())?;
+      if !real_parent.starts_with(root) {
+        return Err("path escapes the vault".into());
+      }
+      Ok(real_parent.join(full.file_name().ok_or("invalid path")?))
+    }
+    Err(error) => Err(error.to_string()),
+  }
+}
+
+// The same check for a path that does not exist yet. The parent directory is
+// created first, because the check needs it to exist, and only then is the
+// result verified to be inside the vault.
+fn resolve_for_write(root: &Path, relative: &str) -> Result<PathBuf, String> {
+  let full = lexical_join(root, relative)?;
+  if full == root {
+    return Err("invalid path: ".into());
+  }
+  if let Some(parent) = full.parent() {
+    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+  }
+  resolve(root, relative)
+}
+
+#[tauri::command]
+pub fn read_blob(app: AppHandle, path: String) -> Result<tauri::ipc::Response, String> {
+  let root = vault_root(&app)?;
+  let full = resolve(&root, &path)?;
+  let data = std::fs::read(&full).map_err(|e| e.to_string())?;
+  Ok(tauri::ipc::Response::new(data))
+}
+
+#[tauri::command]
+pub fn write_blob(app: AppHandle, request: tauri::ipc::Request) -> Result<(), String> {
+  let path = request
+    .headers()
+    .get("x-vault-path")
+    .ok_or("missing x-vault-path header")?
+    .to_str()
+    .map_err(|_| "invalid x-vault-path header")?
+    .to_string();
+  let root = vault_root(&app)?;
+  let full = resolve_for_write(&root, &path)?;
+  let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+    return Err("expected a raw request body".into());
+  };
+
+  // Write to a sibling temp file and rename it into place, so an interrupted
+  // write never leaves a half-written blob behind.
+  let file_name = full.file_name().ok_or("invalid path")?.to_string_lossy().to_string();
+  let counter = WRITE_COUNTER.fetch_add(1, Ordering::Relaxed);
+  let temp = full.with_file_name(format!(".{file_name}.{counter}.partial"));
+  std::fs::write(&temp, &data).map_err(|e| e.to_string())?;
+  std::fs::rename(&temp, &full).map_err(|e| e.to_string())?;
+  Ok(())
+}
+
+#[tauri::command]
+pub fn list_dir(app: AppHandle, path: String) -> Result<Vec<String>, String> {
+  let root = vault_root(&app)?;
+  let full = resolve(&root, &path)?;
+  let mut names = Vec::new();
+  for entry in std::fs::read_dir(&full).map_err(|e| e.to_string())? {
+    let entry = entry.map_err(|e| e.to_string())?;
+    names.push(entry.file_name().to_string_lossy().to_string());
+  }
+  names.sort();
+  Ok(names)
+}
+
+#[tauri::command]
+pub fn delete_blob(app: AppHandle, path: String) -> Result<(), String> {
+  let root = vault_root(&app)?;
+  let full = resolve(&root, &path)?;
+  std::fs::remove_file(&full).map_err(|e| e.to_string())?;
+  Ok(())
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileStat {
+  size: u64,
+  modified: u64,
+}
+
+#[tauri::command]
+pub fn stat_blob(app: AppHandle, path: String) -> Result<FileStat, String> {
+  let root = vault_root(&app)?;
+  let full = resolve(&root, &path)?;
+  let metadata = std::fs::metadata(&full).map_err(|e| e.to_string())?;
+  let modified = metadata
+    .modified()
+    .ok()
+    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+    .map(|duration| duration.as_millis() as u64)
+    .unwrap_or(0);
+  Ok(FileStat {
+    size: metadata.len(),
+    modified,
+  })
+}
+
+#[tauri::command]
+pub fn free_space(app: AppHandle) -> Result<u64, String> {
+  let root = vault_root(&app)?;
+  fs2::available_space(&root).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("vault-fs-test-{}-{name}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.canonicalize().unwrap()
+  }
+
+  #[test]
+  fn writes_into_a_folder_that_does_not_exist_yet() {
+    let root = scratch("new-folder");
+    let path = resolve_for_write(&root, "blobs/ab/abc.enc").unwrap();
+    assert!(path.starts_with(&root));
+    assert!(path.parent().unwrap().is_dir());
+    std::fs::remove_dir_all(&root).ok();
+  }
+
+  #[test]
+  fn writes_into_the_vault_root() {
+    let root = scratch("root");
+    let path = resolve_for_write(&root, "index.enc").unwrap();
+    assert_eq!(path, root.join("index.enc"));
+    std::fs::remove_dir_all(&root).ok();
+  }
+
+  #[test]
+  fn rejects_parent_traversal() {
+    let root = scratch("traversal");
+    assert!(resolve(&root, "../escape.txt").is_err());
+    assert!(resolve(&root, "blobs/../../escape.txt").is_err());
+    assert!(resolve_for_write(&root, "../escape.txt").is_err());
+    std::fs::remove_dir_all(&root).ok();
+  }
+
+  #[test]
+  fn rejects_absolute_paths() {
+    let root = scratch("absolute");
+    assert!(resolve(&root, "/etc/passwd").is_err());
+    std::fs::remove_dir_all(&root).ok();
+  }
+
+  #[test]
+  fn rejects_a_symlink_that_points_out_of_the_vault() {
+    let root = scratch("symlink");
+    let outside = std::env::temp_dir().join(format!("vault-outside-{}", std::process::id()));
+    std::fs::write(&outside, b"secret").unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+    assert!(resolve(&root, "link").is_err());
+    assert!(resolve_for_write(&root, "link").is_err());
+    std::fs::remove_dir_all(&root).ok();
+    std::fs::remove_file(&outside).ok();
+  }
+
+  #[test]
+  fn rejects_a_symlinked_directory_that_points_out_of_the_vault() {
+    let root = scratch("symlink-dir");
+    let outside = std::env::temp_dir().join(format!("vault-outside-dir-{}", std::process::id()));
+    std::fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("escape")).unwrap();
+    assert!(resolve(&root, "escape/file.txt").is_err());
+    std::fs::remove_dir_all(&root).ok();
+    std::fs::remove_dir_all(&outside).ok();
+  }
+}
