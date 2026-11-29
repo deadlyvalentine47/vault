@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { Confirm } from '../components/Confirm'
 import {
   addAccount,
   defaultAccountPath,
@@ -32,6 +33,7 @@ export function AccountsScreen({ onOpen, onSession, onBack }: Props) {
   const [confirm, setConfirm] = useState('')
   const [folder, setFolder] = useState('')
   const [importPath, setImportPath] = useState('')
+  const [confirming, setConfirming] = useState<AccountEntry | null>(null)
 
   useEffect(() => {
     listAccounts().then(setAccounts, () => setAccounts([]))
@@ -66,12 +68,27 @@ export function AccountsScreen({ onOpen, onSession, onBack }: Props) {
     }
     setBusy(true)
     try {
+      const label = name.trim()
+      if ((await listAccounts()).some((entry) => entry.name.toLowerCase() === label.toLowerCase())) {
+        throw new Error(`an account called ${label} already exists on this device. Open it instead.`)
+      }
+
       // The folder defaults to one derived from the name, but any absolute
       // path can be used, including a mounted drive.
-      const path = folder.trim() || (await defaultAccountPath(name.trim()))
+      const path = folder.trim() || (await defaultAccountPath(label))
       await setVaultLocation(path)
       const storage = await createStorage()
-      const session = await VaultSession.create(storage, password, name.trim())
+      // Never create over an existing vault: that would destroy it.
+      const occupied = await storage.read(VAULT_META_FILE).then(
+        () => true,
+        () => false,
+      )
+      if (occupied) {
+        throw new Error(
+          `a vault already lives in ${path}. Open it with Import folder, or choose another folder.`,
+        )
+      }
+      const session = await VaultSession.create(storage, password, label)
       const next = await addAccount({ name: name.trim(), kind: 'local', path })
       setAccounts(next)
       onSession(session)
@@ -141,11 +158,7 @@ export function AccountsScreen({ onOpen, onSession, onBack }: Props) {
                       <button
                         type="button"
                         className="ghost"
-                        onClick={() =>
-                          void removeAccount(entry.id).then(setAccounts, (caught) =>
-                            setError(String(caught)),
-                          )
-                        }
+                        onClick={() => setConfirming(entry)}
                       >
                         Forget
                       </button>
@@ -253,6 +266,20 @@ export function AccountsScreen({ onOpen, onSession, onBack }: Props) {
           </form>
         )}
       </div>
+
+      {confirming && (
+        <Confirm
+          title={`Forget ${confirming.name}?`}
+          message="This only removes it from this device's list. The vault folder stays where it is and can be added again with Import folder. Nothing is deleted."
+          confirmLabel="Forget"
+          danger
+          onConfirm={() => {
+            void removeAccount(confirming.id).then(setAccounts, (caught) => setError(String(caught)))
+            setConfirming(null)
+          }}
+          onCancel={() => setConfirming(null)}
+        />
+      )}
     </div>
   )
 }

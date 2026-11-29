@@ -1,6 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { AppShell, type View } from '../components/AppShell'
-import { SharingPanel } from './SharingPanel'
 import { aeadBackendName } from '../vault/crypto'
 import { getVaultLocation, setVaultLocation } from '../vault/location'
 import type { VaultSession } from '../vault/session'
@@ -11,12 +10,11 @@ interface Props {
   onLock: () => void
 }
 
-type Section = 'password' | 'location' | 'share' | 'about'
+type Section = 'password' | 'location' | 'about'
 
 const SECTIONS: { id: Section; label: string }[] = [
   { id: 'password', label: 'Master password' },
   { id: 'location', label: 'Vault location' },
-  { id: 'share', label: 'Sharing' },
   { id: 'about', label: 'About' },
 ]
 
@@ -183,8 +181,6 @@ export function SettingsScreen({ session, onNavigate, onLock }: Props) {
                 )}
               </section>
             )}
-
-            {section === 'share' && <SharingPanel session={session} />}
 
             {section === 'about' && (
               <section className="card">

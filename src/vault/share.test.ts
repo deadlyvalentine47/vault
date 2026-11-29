@@ -180,6 +180,26 @@ describe('shared key unwrapping', () => {
   })
 })
 
+describe('safety', () => {
+  it('refuses to create a vault over an existing one', async () => {
+    const { storage } = await vault()
+    await expect(VaultSession.create(storage, PASSWORD, 'someone else')).rejects.toThrow(
+      /already lives/,
+    )
+  })
+
+  it('keeps the share password so the owner can copy it again', async () => {
+    const { session } = await vault()
+    const { notes } = await seed(session)
+    const record = await create(session, { fileIds: [notes.id] })
+    expect(record.password).toBe(SHARE_PASSWORD)
+
+    // And it survives a reload of the record.
+    const reloaded = await session.getShare(record.id)
+    expect(reloaded?.password).toBe(SHARE_PASSWORD)
+  })
+})
+
 describe('what the server is allowed to know', () => {
   it('holds a token hash and the file ids, never names or keys', async () => {
     const { storage, session } = await vault()

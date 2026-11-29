@@ -5,6 +5,8 @@ import { ConnectScreen } from './screens/ConnectScreen'
 import { ShareGuestScreen } from './screens/ShareGuestScreen'
 import { FilesScreen } from './screens/FilesScreen'
 import { SettingsScreen } from './screens/SettingsScreen'
+import { SharingScreen } from './screens/SharingScreen'
+import { AppShell } from './components/AppShell'
 import { StartScreen } from './screens/StartScreen'
 import { UnlockScreen } from './screens/UnlockScreen'
 import { VaultSession } from './vault/session'
@@ -43,11 +45,17 @@ export default function App() {
   if (failure) return <div className="fatal">{failure}</div>
 
   if (session) {
-    return view === 'files' ? (
-      <FilesScreen session={session} onNavigate={setView} onLock={reset} />
-    ) : (
-      <SettingsScreen session={session} onNavigate={setView} onLock={reset} />
-    )
+    if (view === 'files') {
+      return <FilesScreen session={session} onNavigate={setView} onLock={reset} />
+    }
+    if (view === 'sharing') {
+      return (
+        <AppShell active="sharing" onNavigate={setView} onLock={reset}>
+          <SharingScreen session={session} />
+        </AppShell>
+      )
+    }
+    return <SettingsScreen session={session} onNavigate={setView} onLock={reset} />
   }
 
   if (stage === 'accounts') {

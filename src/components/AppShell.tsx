@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-export type View = 'files' | 'settings'
+export type View = 'files' | 'sharing' | 'settings'
 
 interface Props {
   active: View
@@ -23,6 +23,13 @@ export function AppShell({ active, onNavigate, onLock, children }: Props) {
             onClick={() => onNavigate('files')}
           >
             Files
+          </button>
+          <button
+            type="button"
+            className={active === 'sharing' ? 'active' : ''}
+            onClick={() => onNavigate('sharing')}
+          >
+            Sharing
           </button>
           <button
             type="button"

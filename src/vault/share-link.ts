@@ -59,6 +59,9 @@ export interface ShareRecord {
   scope: { folders: string[]; files: string[] }
   salt: string
   token: string
+  /** Kept so the owner can copy it again; encrypted with the vault key, so it
+   *  is no more exposed than the files themselves. */
+  password: string
   /** The share key, wrapped under the vault key, so the owner can review a
    *  share's requests without retyping its password. */
   keyEnvelope: string

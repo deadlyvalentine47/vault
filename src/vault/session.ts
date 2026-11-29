@@ -89,6 +89,14 @@ export class VaultSession {
     password: string,
     accountName: string,
   ): Promise<VaultSession> {
+    // Never write over a vault that is already there: that would destroy it.
+    const occupied = await storage.read(VAULT_META_FILE).then(
+      () => true,
+      () => false,
+    )
+    if (occupied) {
+      throw new Error('a vault already lives in that folder. Open it instead of creating a new one.')
+    }
     const { meta, vaultKey } = await createVault(password, accountName)
     await storage.write(VAULT_META_FILE, utf8ToBytes(serializeMeta(meta)))
     const index: VaultIndex = { version: 2, entries: [], folders: [] }
@@ -289,6 +297,7 @@ export class VaultSession {
       scope: { folders: folderIds, files: fileIds },
       salt: toBase64(salt),
       token,
+      password: input.password,
       keyEnvelope: await wrapShareKeyForOwner(shareKey, this.key, id),
     }
     // The server cannot decrypt anything, so it gets a descriptor with a
