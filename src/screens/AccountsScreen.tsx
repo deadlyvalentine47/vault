@@ -9,7 +9,14 @@ import {
   type AccountEntry,
 } from '../vault/accounts'
 import { fromUtf8 } from '../vault/bytes'
-import { pickFolder, platformKind, setVaultLocation, type PlatformKind } from '../vault/location'
+import {
+  pickFolder,
+  platformKind,
+  setVaultLocation,
+  storageCheck,
+  type PlatformKind,
+  type StorageState,
+} from '../vault/location'
 import { VaultSession } from '../vault/session'
 import { VAULT_META_FILE, type VaultStorage } from '../vault/storage'
 import { createStorage } from '../vault/storage-factory'
@@ -45,6 +52,7 @@ export function AccountsScreen({ onOpen, onSession, onBack }: Props) {
   const [confirming, setConfirming] = useState<AccountEntry | null>(null)
   const [accountRoot, setAccountRoot] = useState('')
   const [platform, setPlatform] = useState<PlatformKind>('desktop')
+  const [storage, setStorage] = useState<StorageState | null>(null)
 
   useEffect(() => {
     listAccounts().then(setAccounts, () => setAccounts([]))
@@ -53,6 +61,7 @@ export function AccountsScreen({ onOpen, onSession, onBack }: Props) {
   useEffect(() => {
     defaultAccountRoot().then(setAccountRoot, () => setAccountRoot(''))
     platformKind().then(setPlatform, () => setPlatform('desktop'))
+    storageCheck().then(setStorage, () => setStorage(null))
   }, [])
 
   // Derived while rendering: the folder is shown before it is created, so it
@@ -200,6 +209,28 @@ export function AccountsScreen({ onOpen, onSession, onBack }: Props) {
               Forget only removes the entry from this list. The vault folder stays where it is.
             </p>
           </>
+        )}
+
+        {mode === 'create' && storage && !storage.ready && (
+          <div className="notice-block">
+            <h2>Storage access is needed</h2>
+            <p>
+              The vault is kept in <code>{storage.path}</code>, outside the app, so clearing app
+              data or uninstalling cannot touch it. Writing there needs one permission that
+              Android only grants from Settings.
+            </p>
+            <ol>
+              <li>Open Settings → Apps → Vault → Special app access → All files access.</li>
+              <li>Turn Vault on.</li>
+              <li>Come back here and press Check again.</li>
+            </ol>
+            <p className="muted small">{storage.reason}</p>
+            <div className="toolbar">
+              <button type="button" onClick={() => void storageCheck().then(setStorage, () => setStorage(null))}>
+                Check again
+              </button>
+            </div>
+          </div>
         )}
 
         {mode === 'create' && (

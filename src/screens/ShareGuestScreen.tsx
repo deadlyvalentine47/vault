@@ -1,4 +1,6 @@
-import { useState, type FormEvent } from 'react'
+import { useMemo, useState, type FormEvent } from 'react'
+import { FileBrowser } from '../components/FileBrowser'
+import { useBackHandler } from '../lib/back'
 import { asBufferSource } from '../vault/bytes'
 import { previewKind } from '../vault/preview'
 import { readSharedFile } from '../vault/session'
@@ -12,21 +14,10 @@ import {
   type ShareLinkParts,
 } from '../vault/share-client'
 import type { ShareManifest } from '../vault/share-link'
+import { sharedTree } from '../vault/shared-source'
 
 interface Props {
   onBack: () => void
-}
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  const units = ['KB', 'MB', 'GB']
-  let value = bytes / 1024
-  let unit = 0
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024
-    unit++
-  }
-  return `${value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`
 }
 
 export function ShareGuestScreen({ onBack }: Props) {
@@ -40,6 +31,42 @@ export function ShareGuestScreen({ onBack }: Props) {
   const [manifest, setManifest] = useState<ShareManifest | null>(null)
   const [shareKey, setShareKey] = useState<Uint8Array | null>(null)
   const [preview, setPreview] = useState<{ name: string; text?: string; url?: string } | null>(null)
+  const [folderId, setFolderId] = useState<string | null>(null)
+
+  const tree = useMemo(() => (manifest ? sharedTree(manifest) : null), [manifest])
+  const breadcrumb = tree ? tree.folderPath(folderId) : []
+  const parentId = breadcrumb.length > 1 ? breadcrumb[breadcrumb.length - 2].id : null
+
+  // Back walks up the share before it leaves it, the same way the vault's
+  // browser does. Leaving the share returns to the link form, not the start
+  // screen.
+  function goBack() {
+    if (!manifest) {
+      onBack()
+      return
+    }
+    if (folderId !== null) {
+      setFolderId(parentId)
+      return
+    }
+    setManifest(null)
+    setInfo(null)
+    setShareKey(null)
+    setParts(null)
+    setPreview(null)
+  }
+
+  useBackHandler(() => {
+    if (preview) {
+      setPreview(null)
+      return true
+    }
+    if (manifest || folderId !== null) {
+      goBack()
+      return true
+    }
+    return false
+  })
 
   async function connect(event: FormEvent) {
     event.preventDefault()
@@ -57,6 +84,7 @@ export function ShareGuestScreen({ onBack }: Props) {
       setInfo(fetched)
       setManifest(opened.manifest)
       setShareKey(opened.shareKey)
+      setFolderId(null)
     } catch (caught) {
       setError(String(caught))
     } finally {
@@ -108,7 +136,7 @@ export function ShareGuestScreen({ onBack }: Props) {
       <div className="card wide">
         <div className="card-head">
           <h1>{manifest ? 'Shared files' : 'Open a share link'}</h1>
-          <button type="button" className="ghost" onClick={onBack}>
+          <button type="button" className="ghost" onClick={goBack}>
             Back
           </button>
         </div>
@@ -148,12 +176,8 @@ export function ShareGuestScreen({ onBack }: Props) {
           </form>
         )}
 
-        {manifest && (
+        {manifest && tree && (
           <>
-            <p className="muted">
-              {manifest.files.length} file{manifest.files.length === 1 ? '' : 's'}
-              {info?.permissions.write ? ' · you can upload' : ''}
-            </p>
             {error && <p className="error">{error}</p>}
 
             {preview ? (
@@ -168,41 +192,34 @@ export function ShareGuestScreen({ onBack }: Props) {
                 {preview.url && <img src={preview.url} alt={preview.name} />}
               </div>
             ) : (
-              <ul className="listing">
-                {manifest.files.map((file) => (
-                  <li key={file.id} className="row">
-                    <button type="button" className="name" onClick={() => void open(file.id, file.name)}>
-                      {file.name}
-                    </button>
-                    <span className="meta">{formatSize(file.size)}</span>
-                    <span className="row-actions">
-                      <button type="button" className="ghost" onClick={() => void open(file.id, file.name)}>
-                        Open
-                      </button>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            {info?.permissions.write && (
-              <div className="toolbar">
-                <label className="file-button">
-                  Upload a file
-                  <input
-                    type="file"
-                    hidden
-                    onChange={(event) => {
-                      const file = event.target.files?.[0]
-                      if (file) void upload(file)
-                      event.target.value = ''
-                    }}
-                  />
-                </label>
-              </div>
+              <FileBrowser
+                session={tree}
+                folderId={folderId}
+                onNavigate={setFolderId}
+                rootLabel={manifest.name}
+                onOpenFile={(entry) => void open(entry.id, entry.name)}
+                emptyLabel="Nothing shared in this folder."
+                toolbar={
+                  info?.permissions.write ? (
+                    <label className="file-button">
+                      Upload
+                      <input
+                        type="file"
+                        hidden
+                        onChange={(event) => {
+                          const file = event.target.files?.[0]
+                          if (file) void upload(file)
+                          event.target.value = ''
+                        }}
+                      />
+                    </label>
+                  ) : undefined
+                }
+              />
             )}
           </>
         )}
+
       </div>
     </div>
   )

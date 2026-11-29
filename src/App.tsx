@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { View } from './components/AppShell'
 import { AccountsScreen } from './screens/AccountsScreen'
 import { ConnectScreen } from './screens/ConnectScreen'
@@ -13,6 +13,7 @@ import { VaultSession } from './vault/session'
 import { stopSharing } from './vault/share'
 import type { VaultStorage } from './vault/storage'
 import { createStorage, inTauri } from './vault/storage-factory'
+import { runBack, useBackHandler } from './lib/back'
 
 type Stage = 'start' | 'accounts' | 'connect' | 'unlock' | 'share'
 
@@ -23,12 +24,54 @@ export default function App() {
   const [view, setView] = useState<View>('files')
   const [failure, setFailure] = useState('')
 
+  // Read by the popstate listener, which is registered once.
+  const stageRef = useRef<Stage>(stage)
+  const sessionRef = useRef<VaultSession | null>(session)
+
+  useEffect(() => {
+    stageRef.current = stage
+  }, [stage])
+
+  useEffect(() => {
+    sessionRef.current = session
+  }, [session])
+
   // The browser build has no account list and no LAN client: it opens the
   // vault held by this site.
   const native = inTauri()
 
+  // Back inside the app: leave a section before it leaves the app.
+  useBackHandler(
+    () => {
+      if (view !== 'files') {
+        setView('files')
+        return true
+      }
+      return false
+    },
+    session !== null,
+  )
+
   // Locking drops the key, and there is no session on disk to restore, so a
   // closed app is a locked app. This also covers minimising and leaving it.
+  //
+  // Android's back button pops webview history, and with none it closes the
+  // app. One spare entry turns a press into a call to whatever the innermost
+  // screen says "back" means; at the very start screen there is nothing to go
+  // back to, so the press is left alone and the app closes as expected.
+  useEffect(() => {
+    const spare = () => history.pushState({ vault: true }, '')
+    spare()
+    const onPop = () => {
+      const atStart = !sessionRef.current && stageRef.current === 'start'
+      if (atStart) return
+      runBack()
+      spare()
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
   useEffect(() => {
     let timer: number | undefined
     const onVisibility = () => {

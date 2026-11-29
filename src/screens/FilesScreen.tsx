@@ -1,4 +1,5 @@
 import { useRef, useState, type DragEvent } from 'react'
+import { useBackHandler } from '../lib/back'
 import { Confirm } from '../components/Confirm'
 import { FileBrowser } from '../components/FileBrowser'
 import { AppShell, type View } from '../components/AppShell'
@@ -27,6 +28,20 @@ export function FilesScreen({ session, onNavigate, onLock }: Props) {
   const [newFolderName, setNewFolderName] = useState('')
   const [renamingFolder, setRenamingFolder] = useState<string | null>(null)
   const [renamingFile, setRenamingFile] = useState<string | null>(null)
+
+  // Close the viewer first, then step out of the folder.
+  useBackHandler(() => {
+    if (open) {
+      setOpen(null)
+      return true
+    }
+    if (folderId !== null) {
+      const trail = session.folderPath(folderId)
+      setFolderId(trail.length > 1 ? trail[trail.length - 2].id : null)
+      return true
+    }
+    return false
+  })
   const [renameValue, setRenameValue] = useState('')
   const [moving, setMoving] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<PendingDelete>(null)

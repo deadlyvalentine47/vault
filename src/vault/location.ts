@@ -31,3 +31,16 @@ export async function platformKind(): Promise<PlatformKind> {
   const { invoke } = await import('@tauri-apps/api/core')
   return invoke<PlatformKind>('platform_kind')
 }
+
+export interface StorageState {
+  ready: boolean
+  path: string
+  reason: string
+}
+
+/** Whether the default vault folder can actually be written to. */
+export async function storageCheck(): Promise<StorageState | null> {
+  if (!inTauri()) return null
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<StorageState>('storage_check')
+}

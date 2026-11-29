@@ -1035,3 +1035,27 @@ input[type='search']:focus-visible {
   flex: 1 1 auto;
   min-width: 0;
 }
+
+.notice-block {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  padding: 0.9rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.notice-block h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+.notice-block ol {
+  margin: 0.5rem 0 0.75rem 1.1rem;
+  padding: 0;
+  color: var(--text);
+  font-size: 0.9rem;
+}
+
+.notice-block li {
+  margin-bottom: 0.25rem;
+}

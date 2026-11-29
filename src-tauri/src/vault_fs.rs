@@ -510,3 +510,34 @@ pub fn platform_kind() -> &'static str {
     "desktop"
   }
 }
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageState {
+  pub ready: bool,
+  pub path: String,
+  pub reason: String,
+}
+
+// Whether the vault could actually be created at the default location. On
+// Android this is the check behind "All files access": the permission has no
+// runtime dialog, so the only thing the app can do is notice the write fails
+// and say so.
+#[tauri::command]
+pub fn storage_check(app: AppHandle) -> Result<StorageState, String> {
+  let root = default_vault_root(&app)?;
+  let path = root.to_string_lossy().to_string();
+
+  if let Err(error) = std::fs::create_dir_all(&root) {
+    return Ok(StorageState { ready: false, path, reason: error.to_string() });
+  }
+  let probe = root.join(".vault-write-test");
+  let reason = match std::fs::write(&probe, b"ok") {
+    Ok(()) => {
+      let _ = std::fs::remove_file(&probe);
+      String::new()
+    }
+    Err(error) => error.to_string(),
+  };
+  Ok(StorageState { ready: reason.is_empty(), path, reason })
+}

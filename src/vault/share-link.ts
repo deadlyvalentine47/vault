@@ -35,8 +35,17 @@ export interface SharedFile {
   name: string
   mime: string
   size: number
+  /** Folder inside the share; null means the share's root. */
+  folderId?: string | null
   /** base64 of the file key wrapped under the share key. */
   key: string
+}
+
+/** A folder inside a share. Its parent is null when the parent is not shared. */
+export interface SharedFolder {
+  id: string
+  name: string
+  parentId: string | null
 }
 
 export interface ShareManifest {
@@ -44,6 +53,8 @@ export interface ShareManifest {
   shareId: string
   name: string
   permissions: SharePermissions
+  /** Absent on manifests written before folders travelled with a share. */
+  folders?: SharedFolder[]
   files: SharedFile[]
 }
 

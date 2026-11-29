@@ -33,6 +33,7 @@ pub fn run() {
       vault_fs::account_root,
       vault_fs::pick_folder,
       vault_fs::platform_kind,
+      vault_fs::storage_check,
       serve::serve_start,
       serve::serve_stop,
       serve::serve_status,

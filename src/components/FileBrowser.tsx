@@ -1,13 +1,19 @@
 import { useState, type ReactNode } from 'react'
-import type { VaultSession } from '../vault/session'
 import type { VaultEntry, VaultFolder } from '../vault/vault'
+
+/** What the browser needs from whatever it is showing: a vault or a share. */
+export interface BrowserSource {
+  folderPath(folderId: string | null): VaultFolder[]
+  foldersIn(parentId: string | null): VaultFolder[]
+  entriesIn(folderId: string | null): VaultEntry[]
+}
 
 export type BrowserRow =
   | { kind: 'folder'; folder: VaultFolder }
   | { kind: 'file'; entry: VaultEntry }
 
 interface Props {
-  session: VaultSession
+  session: BrowserSource
   folderId: string | null
   onNavigate: (id: string | null) => void
   /** Checkboxes instead of action buttons. Opening a folder still navigates. */
@@ -24,6 +30,8 @@ interface Props {
   /** Extra controls under the header, used for drag and drop in manage mode. */
   children?: ReactNode
   emptyLabel?: string
+  /** Label for the top of the breadcrumb. A share is not the vault. */
+  rootLabel?: string
 }
 
 function formatSize(bytes: number): string {
@@ -56,6 +64,7 @@ export function FileBrowser({
   renderActions,
   children,
   emptyLabel,
+  rootLabel = 'Vault',
 }: Props) {
   const [search, setSearch] = useState('')
 
@@ -81,7 +90,7 @@ export function FileBrowser({
         <div className="titles">
           <nav className="crumb" aria-label="Breadcrumb">
             <button type="button" onClick={() => onNavigate(null)}>
-              Vault
+              {rootLabel}
             </button>
             {breadcrumb.map((folder) => (
               <span key={folder.id}>

@@ -248,6 +248,22 @@ export class VaultSession {
     return this.entries().filter((entry) => wanted.has(entry.id))
   }
 
+  // A shared folder carries its whole subtree, because a guest expects to walk
+  // into it rather than see its files flattened.
+  private scopeFolders(folderIds: string[]): VaultFolder[] {
+    const found = new Map<string, VaultFolder>()
+    const queue = [...folderIds]
+    while (queue.length > 0) {
+      const id = queue.pop()!
+      if (found.has(id)) continue
+      const folder = this.index.folders.find((candidate) => candidate.id === id)
+      if (!folder) continue
+      found.set(id, folder)
+      for (const child of this.foldersIn(id)) queue.push(child.id)
+    }
+    return [...found.values()]
+  }
+
   async createShare(input: {
     name: string
     password: string
@@ -265,6 +281,11 @@ export class VaultSession {
     const entries = this.scopeFiles(folderIds, fileIds)
     if (entries.length === 0) throw new Error('a share needs at least one file')
 
+    // The guest rebuilds the tree from these, so a folder whose parent is not
+    // itself shared has to look like a root or it would be unreachable.
+    const folders = this.scopeFolders(folderIds)
+    const folderSet = new Set(folders.map((folder) => folder.id))
+
     // Each file's key is unwrapped with the vault key and re-wrapped under the
     // share key, so the guest can open exactly these files and no others.
     const files: SharedFile[] = []
@@ -275,6 +296,7 @@ export class VaultSession {
         name: entry.name,
         mime: entry.mime,
         size: entry.size,
+        folderId: entry.folderId && folderSet.has(entry.folderId) ? entry.folderId : null,
         key: await wrapFileKey(shareKey, id, entry.id, fileKey),
       })
     }
@@ -284,6 +306,11 @@ export class VaultSession {
       shareId: id,
       name: input.name,
       permissions: input.permissions,
+      folders: folders.map((folder) => ({
+        id: folder.id,
+        name: folder.name,
+        parentId: folder.parentId && folderSet.has(folder.parentId) ? folder.parentId : null,
+      })),
       files,
     }
     const token = newShareToken()
