@@ -1,8 +1,11 @@
 name: Android APK
 
-# Same gate as the Clarity workflow: a pull request to master, or a manual run.
-# Every run stops at the `apk-build` environment and waits for a reviewer, so a
-# push never burns minutes by itself.
+# A pull request to main, or a manual run. If the `apk-build` environment has
+# reviewers set, every run waits for one, so a push never burns minutes alone.
+#
+# One ABI only: arm64. Every phone that would run this is arm64, and building
+# one architecture instead of four is the difference between a 15 MB APK and a
+# 200 MB one.
 on:
   pull_request:
     branches: [main]
@@ -57,7 +60,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+          targets: aarch64-linux-android
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
@@ -119,17 +122,15 @@ jobs:
           TAURI_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$TAURI_ANDROID_KEYSTORE_PATH"
-          npx tauri android build --apk
+          npx tauri android build --apk --target aarch64
           rm -f "$TAURI_ANDROID_KEYSTORE_PATH"
 
       # A debug APK installs and runs; that is what the sharing flow is tested
       # with on a real phone.
       #
-      # Two things keep it from being enormous. A Rust debug binary carries
-      # full DWARF debug info, which is most of its size, and the default build
-      # packs four architectures into one universal APK. Dropping debug info
-      # and building only arm64 (every Android phone since ~2015) takes it from
-      # 201 MB to roughly a tenth of that.
+      # A Rust debug binary is mostly DWARF debug info, which is why the
+      # universal build was 201 MB: that size, four times over. One ABI and no
+      # debug info is roughly a tenth of it.
       - name: Build debug APK
         if: ${{ inputs.build_type != 'release' || steps.signing.outputs.enabled != 'true' }}
         env:
@@ -137,21 +138,19 @@ jobs:
           CARGO_PROFILE_DEV_STRIP: symbols
         run: npx tauri android build --debug --apk --target aarch64
 
-      # Normalise to one file whatever Tauri produced: prefer the universal
-      # APK, otherwise the first one it built.
       - name: Collect the APK
         run: |
           mkdir -p out
-          APK=$(find src-tauri/gen/android/app/build/outputs/apk -name '*universal*.apk' | head -1)
+          APK=$(find src-tauri/gen/android/app/build/outputs/apk -name '*arm64*.apk' | head -1)
           [ -n "$APK" ] || APK=$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -1)
           test -n "$APK"
-          cp "$APK" out/vault.apk
+          cp "$APK" out/vault-arm64.apk
           ls -lh out
-          echo "APK size: $(du -h out/vault.apk | cut -f1)"
+          echo "APK size: $(du -h out/vault-arm64.apk | cut -f1)"
 
       - uses: actions/upload-artifact@v5
         with:
-          name: vault-apk
+          name: vault-apk-arm64
           path: out/*.apk
           if-no-files-found: error
           retention-days: 30
@@ -160,14 +159,14 @@ jobs:
     name: publish
     needs: build
     runs-on: ubuntu-latest
-    # Fork PRs get a read-only token, and a manual run only publishes from master.
+    # Fork PRs get a read-only token, and a manual run only publishes from main.
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') }}
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v5
         with:
-          name: vault-apk
+          name: vault-apk-arm64
           path: out
 
       # Artifacts arrive as a zip, so the APK is also attached to a rolling
