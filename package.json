@@ -12,7 +12,8 @@
     "typecheck": "tsc -b --noEmit",
     "smoke": "node scripts/smoke.mjs",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "tauri:build": "tauri build",
+    "tauri": "tauri"
   },
   "dependencies": {
     "@noble/ciphers": "^2.4.0",
