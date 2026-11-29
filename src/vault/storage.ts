@@ -8,6 +8,9 @@ export interface FileStat {
 // live encrypted inside the index, never in a path.
 export interface VaultStorage {
   read(path: string): Promise<Uint8Array>
+  // A byte range. May come back short at the end of the file. This is what
+  // lets a multi-gigabyte blob be scrubbed through without loading it.
+  readRange(path: string, offset: number, length: number): Promise<Uint8Array>
   write(path: string, data: Uint8Array): Promise<void>
   list(path: string): Promise<string[]>
   delete(path: string): Promise<void>

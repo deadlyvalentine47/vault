@@ -139,6 +139,32 @@ export function chunkCountFor(size: number, chunkSize: number): number {
   return size === 0 ? 0 : Math.ceil(size / chunkSize)
 }
 
+// Where each chunk lives inside the blob, relative to the end of the header.
+// The ciphertext length is the plaintext length plus the 16-byte tag; the last
+// chunk is shorter than the rest. Nothing about this is stored, it is all
+// derived from the size and the chunk size in the header.
+export interface ChunkLayout {
+  start: number
+  length: number
+  plainLength: number
+}
+
+export function chunkLayout(header: {
+  chunkSize: number
+  plaintextSize: number
+  chunkCount: number
+}): ChunkLayout[] {
+  const layout: ChunkLayout[] = []
+  let offset = 0
+  for (let index = 0; index < header.chunkCount; index++) {
+    const plainLength = Math.min(header.chunkSize, header.plaintextSize - index * header.chunkSize)
+    const length = plainLength + 16
+    layout.push({ start: offset, length, plainLength })
+    offset += length
+  }
+  return layout
+}
+
 export interface EncryptedFile {
   header: Uint8Array
   chunks: Uint8Array[]

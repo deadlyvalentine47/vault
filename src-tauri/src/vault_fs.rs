@@ -79,6 +79,38 @@ pub fn read_blob(app: AppHandle, path: String) -> Result<tauri::ipc::Response, S
   Ok(tauri::ipc::Response::new(data))
 }
 
+// A byte range. The read stops at the end of the file and returns what it
+// got, rather than failing, so the caller can treat a short read as the end.
+fn read_range(file: &mut std::fs::File, offset: u64, length: u64) -> Result<Vec<u8>, String> {
+  use std::io::{Read, Seek, SeekFrom};
+  file.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
+  let mut buffer = vec![0u8; length as usize];
+  let mut filled = 0;
+  while filled < buffer.len() {
+    let read = file.read(&mut buffer[filled..]).map_err(|e| e.to_string())?;
+    if read == 0 {
+      break;
+    }
+    filled += read;
+  }
+  buffer.truncate(filled);
+  Ok(buffer)
+}
+
+#[tauri::command]
+pub fn read_blob_range(
+  app: AppHandle,
+  path: String,
+  offset: u64,
+  length: u64,
+) -> Result<tauri::ipc::Response, String> {
+  let root = vault_root(&app)?;
+  let full = resolve(&root, &path)?;
+  let mut file = std::fs::File::open(&full).map_err(|e| e.to_string())?;
+  let buffer = read_range(&mut file, offset, length)?;
+  Ok(tauri::ipc::Response::new(buffer))
+}
+
 #[tauri::command]
 pub fn write_blob(app: AppHandle, request: tauri::ipc::Request) -> Result<(), String> {
   let path = request
@@ -220,5 +252,24 @@ mod tests {
     assert!(resolve(&root, "escape/file.txt").is_err());
     std::fs::remove_dir_all(&root).ok();
     std::fs::remove_dir_all(&outside).ok();
+  }
+
+  #[test]
+  fn reads_a_byte_range() {
+    let path = std::env::temp_dir().join(format!("vault-range-{}.bin", std::process::id()));
+    std::fs::write(&path, (0u8..=255).collect::<Vec<u8>>()).unwrap();
+    let mut file = std::fs::File::open(&path).unwrap();
+
+    let middle = read_range(&mut file, 10, 5).unwrap();
+    assert_eq!(middle, vec![10, 11, 12, 13, 14]);
+
+    let tail = read_range(&mut file, 250, 100).unwrap();
+    assert_eq!(tail.len(), 6, "a read past the end returns what is there");
+    assert_eq!(tail, vec![250, 251, 252, 253, 254, 255]);
+
+    let beyond = read_range(&mut file, 1000, 10).unwrap();
+    assert!(beyond.is_empty());
+
+    std::fs::remove_file(&path).ok();
   }
 }

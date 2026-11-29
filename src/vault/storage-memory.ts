@@ -11,6 +11,12 @@ export class MemoryStorage implements VaultStorage {
     return entry.data
   }
 
+  async readRange(path: string, offset: number, length: number): Promise<Uint8Array> {
+    const entry = this.files.get(path)
+    if (!entry) throw new Error(`no such file: ${path}`)
+    return entry.data.slice(offset, offset + length)
+  }
+
   async write(path: string, data: Uint8Array): Promise<void> {
     this.files.set(path, { data, modified: Date.now() })
   }

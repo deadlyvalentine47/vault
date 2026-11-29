@@ -15,6 +15,7 @@ pub fn run() {
     })
     .invoke_handler(tauri::generate_handler![
       vault_fs::read_blob,
+      vault_fs::read_blob_range,
       vault_fs::write_blob,
       vault_fs::list_dir,
       vault_fs::delete_blob,

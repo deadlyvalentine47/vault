@@ -46,6 +46,14 @@ export class OpfsStorage implements VaultStorage {
     return new Uint8Array(await file.arrayBuffer())
   }
 
+  async readRange(path: string, offset: number, length: number): Promise<Uint8Array> {
+    const { dir, name } = await this.locate(path, false)
+    const handle = await dir.getFileHandle(name)
+    const file = await handle.getFile()
+    const slice = file.slice(offset, offset + length)
+    return new Uint8Array(await slice.arrayBuffer())
+  }
+
   async write(path: string, data: Uint8Array): Promise<void> {
     const { dir, name } = await this.locate(path, true)
     const handle = await dir.getFileHandle(name, { create: true })

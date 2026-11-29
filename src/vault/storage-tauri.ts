@@ -9,6 +9,11 @@ export class TauriStorage implements VaultStorage {
     return new Uint8Array(data)
   }
 
+  async readRange(path: string, offset: number, length: number): Promise<Uint8Array> {
+    const data = await invoke<ArrayBuffer>('read_blob_range', { path, offset, length })
+    return new Uint8Array(data)
+  }
+
   async write(path: string, data: Uint8Array): Promise<void> {
     await invoke('write_blob', data, { headers: { 'x-vault-path': path } })
   }
