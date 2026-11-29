@@ -80,6 +80,7 @@ pub fn router(state: ServeState) -> Router {
       get(serve_file).put(write_file).delete(delete_file),
     )
     .route("/api/stat/{*path}", get(stat_file))
+    .route("/s/{id}", get(share_landing))
     .route("/s/{id}/info", get(share_info))
     .route("/s/{id}/manifest", get(share_manifest))
     .route("/s/{id}/f/{file}", get(share_file))
@@ -385,6 +386,52 @@ struct ShareInfo {
   permissions: SharePermissions,
   expires_at: Option<u64>,
   salt: String,
+}
+
+// Opening the link in a browser lands here. A link is for the app, and saying
+// so beats a bare 404.
+async fn share_landing(
+  State(state): State<ServeState>,
+  AxumPath(id): AxumPath<String>,
+  Query(query): Query<HashMap<String, String>>,
+  headers: HeaderMap,
+) -> Response {
+  let looked_up = share_gate(&state.root, &id, &query, &headers, None);
+  let detail = match &looked_up {
+    Ok(access) => match access.expires_at {
+      Some(expires) => format!("This link expires {}.", format_millis(expires)),
+      None => "This link does not expire.".to_string(),
+    },
+    Err(response) => format!(
+      "This link is not usable right now (HTTP {}). It may have expired, or its token is wrong.",
+      response.status().as_u16()
+    ),
+  };
+  let body = format!(
+    "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+<title>Vault share</title><style>body{{font:15px/1.55 system-ui,sans-serif;background:#0d0f13;\
+color:#e7ebf0;display:grid;place-items:center;min-height:100vh;margin:0;padding:1.5rem}}\
+main{{max-width:32rem;background:#161a21;border:1px solid #2a313c;border-radius:10px;padding:1.6rem}}\
+h1{{font-size:1.3rem;margin:0 0 .6rem}}p{{color:#8b95a5}}</style></head><body><main>\
+<h1>Open this link in the Vault app</h1>\
+<p>A share link carries the encrypted files and its own password; it is opened by the app, which
+decrypts them on your device. A browser cannot do that here.</p>\
+<p>{detail}</p></main></body></html>"
+  );
+  (
+    [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+    body,
+  )
+    .into_response()
+}
+
+fn format_millis(millis: u64) -> String {
+  // A plain UTC rendering is enough for this page.
+  let seconds = millis / 1000;
+  let days = seconds / 86_400;
+  let remainder = seconds % 86_400;
+  format!("at {} days {:02}:{:02}:{:02} UTC", days, remainder / 3600, (remainder % 3600) / 60, remainder % 60)
 }
 
 async fn share_info(

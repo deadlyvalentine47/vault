@@ -15,6 +15,33 @@ pub struct ExposeInfo {
   pub external_ip: String,
 }
 
+// Says *why* an address cannot be reached, because "CGNAT" is wrong for a
+// router whose own address is private: that means another router is in front
+// of it, which is the usual case in hostels, PGs and shared buildings.
+fn unreachable_reason(ip: std::net::IpAddr) -> String {
+  match ip {
+    std::net::IpAddr::V4(v4) => {
+      let octets = v4.octets();
+      if octets[0] == 100 && (64..=127).contains(&octets[1]) {
+        format!("{ip} is carrier-grade NAT (100.64.0.0/10), so the provider does not let anything in from outside")
+      } else if v4.is_private() {
+        format!("{ip} is a private address, so your router is itself behind another router. That is double NAT: a port opened on your router still leads nowhere, because the router in front of it is not forwarding.")
+      } else if v4.is_loopback() || v4.is_link_local() || octets[0] == 0 {
+        format!("{ip} is not a public address")
+      } else {
+        format!("{ip} cannot be reached from outside")
+      }
+    }
+    std::net::IpAddr::V6(v6) => {
+      if v6.is_unique_local() || v6.is_unicast_link_local() {
+        format!("{ip} is a private IPv6 address")
+      } else {
+        format!("{ip} cannot be reached from outside")
+      }
+    }
+  }
+}
+
 fn public_ip(ip: std::net::IpAddr) -> bool {
   if ip.is_loopback() || ip.is_unspecified() {
     return false;
@@ -45,7 +72,8 @@ pub async fn map_port(port: u16, local_ip: std::net::IpAddr, lifetime_secs: u32)
 
   if !public_ip(external_ip) {
     return Err(format!(
-      "the router's address {external_ip} is not reachable from outside (carrier-grade NAT). A link cannot work from another network on this connection."
+      "{}. A link cannot work from another network on this connection.",
+      unreachable_reason(external_ip)
     ));
   }
 

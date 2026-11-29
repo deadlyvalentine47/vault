@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Confirm } from '../components/Confirm'
+import { Toast } from '../components/Toast'
 import { FileBrowser } from '../components/FileBrowser'
 import { exposeShare, unexposeShare, type ExposeInfo } from '../vault/expose'
 import { newSharePassword, type ShareRecord } from '../vault/share-link'
@@ -19,6 +20,12 @@ const EXPIRY = [
   { label: '30 days', value: String(30 * 24 * 60 * 60 * 1000) },
   { label: 'Never', value: 'never' },
 ]
+
+// Kept out of the component so the impure clock read is not in render scope.
+function expiresAtFrom(option: string): number | null {
+  if (option === 'never') return null
+  return Date.now() + Number(option)
+}
 
 function expiryLabel(expiresAt: number | null, now: number): string {
   if (expiresAt === null) return 'never expires'
@@ -47,7 +54,7 @@ export function SharingScreen({ session }: Props) {
   const [canWrite, setCanWrite] = useState(false)
   const [expiry, setExpiry] = useState('')
   const [password, setPassword] = useState(() => newSharePassword())
-  const [created, setCreated] = useState<{ record: ShareRecord; password: string } | null>(null)
+  const [toast, setToast] = useState('')
   const [deleting, setDeleting] = useState<ShareRecord | null>(null)
   const [regenerating, setRegenerating] = useState<ShareRecord | null>(null)
 
@@ -123,11 +130,11 @@ export function SharingScreen({ session }: Props) {
         name: name.trim() || 'Shared files',
         password,
         permissions: { read: true, write: canWrite },
-        expiresAt: expiry === 'never' ? null : Date.now() + Number(expiry),
+        expiresAt: expiresAtFrom(expiry),
         folderIds,
         fileIds,
       })
-      setCreated({ record, password })
+      announce(record, password)
       resetForm()
       setMode('list')
       await refresh()
@@ -144,7 +151,7 @@ export function SharingScreen({ session }: Props) {
     try {
       const fresh = newSharePassword()
       const record = await session.regenerateShare(share.id, fresh)
-      setCreated({ record, password: fresh })
+      announce(record, fresh)
       await refresh()
     } catch (caught) {
       setError(String(caught))
@@ -158,6 +165,26 @@ export function SharingScreen({ session }: Props) {
     if (!server) return null
     const base = exposure?.address ?? server.addresses[0]
     return base ? buildShareLink(base, share.id, share.token) : null
+  }
+
+  // Copy the password straight away, because a three-second toast is not
+  // where anyone should be reading a 24-character password from.
+  function announce(record: ShareRecord, pwd: string) {
+    const reachable = linkFor(record) !== null
+    void copyText(pwd).then(
+      () =>
+        setToast(
+          reachable
+            ? 'Share created — password copied. Use Copy link on the row.'
+            : 'Share created — password copied. Start the share server to get a working link.',
+        ),
+      () =>
+        setToast(
+          reachable
+            ? 'Share created. Use Copy password and Copy link on the row.'
+            : 'Share created. Start the share server to get a working link.',
+        ),
+    )
   }
 
   const selectedCount = folderIds.length + fileIds.length
@@ -200,7 +227,6 @@ export function SharingScreen({ session }: Props) {
               type="button"
               onClick={() => {
                 setMode('create')
-                setCreated(null)
                 setError('')
               }}
             >
@@ -240,40 +266,11 @@ export function SharingScreen({ session }: Props) {
             )}
           </section>
 
-          {created && (
-            <section className="card wide">
-              <h2>Link ready</h2>
-              <p className="muted">Send the link and the password separately.</p>
-              {linkFor(created.record) ? (
-                <dl className="facts">
-                  <dt>Link</dt>
-                  <dd className="path">
-                    <code>{linkFor(created.record)}</code>{' '}
-                    <button type="button" className="ghost" onClick={() => void copyText(linkFor(created.record) ?? '')}>
-                      Copy
-                    </button>
-                  </dd>
-                  <dt>Password</dt>
-                  <dd className="path">
-                    <code>{created.password}</code>{' '}
-                    <button type="button" className="ghost" onClick={() => void copyText(created.password)}>
-                      Copy
-                    </button>
-                  </dd>
-                </dl>
-              ) : (
-                <p className="notice">Start the share server above, then copy the link from the list.</p>
-              )}
-              <button type="button" className="ghost" onClick={() => setCreated(null)}>
-                Done
-              </button>
-            </section>
-          )}
-
-          <h2>Links</h2>
-          {shares.length === 0 ? (
-            <p className="muted">No share links yet.</p>
-          ) : (
+          <section className="card wide">
+            <h2>Links</h2>
+            {shares.length === 0 ? (
+              <p className="muted">No share links yet.</p>
+            ) : (
             <ul className="listing">
               {shares.map((share) => {
                 const expired = share.expiresAt !== null && now >= share.expiresAt
@@ -306,11 +303,12 @@ export function SharingScreen({ session }: Props) {
                   </li>
                 )
               })}
-            </ul>
-          )}
+              </ul>
+            )}
+          </section>
 
           {pending.length > 0 && (
-            <>
+            <section className="card wide">
               <h2>Requests</h2>
               <p className="muted">Uploads from a guest. Nothing enters your vault until you accept it.</p>
               <ul className="listing">
@@ -338,7 +336,7 @@ export function SharingScreen({ session }: Props) {
                   </li>
                 ))}
               </ul>
-            </>
+            </section>
           )}
         </>
       )}
@@ -406,6 +404,8 @@ export function SharingScreen({ session }: Props) {
           />
         </div>
       )}
+
+      {toast && <Toast message={toast} onDone={() => setToast('')} />}
 
       {deleting && (
         <Confirm
