@@ -1,9 +1,10 @@
-import { useMemo, useRef, useState, type DragEvent } from 'react'
+import { useRef, useState, type DragEvent } from 'react'
 import { Confirm } from '../components/Confirm'
+import { FileBrowser } from '../components/FileBrowser'
 import { AppShell, type View } from '../components/AppShell'
 import { asBufferSource } from '../vault/bytes'
 import type { VaultSession } from '../vault/session'
-import type { VaultEntry, VaultFolder } from '../vault/vault'
+import type { VaultEntry } from '../vault/vault'
 import { ViewerScreen } from './ViewerScreen'
 
 interface Props {
@@ -12,27 +13,11 @@ interface Props {
   onLock: () => void
 }
 
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  const units = ['KB', 'MB', 'GB', 'TB']
-  let value = bytes / 1024
-  let unit = 0
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024
-    unit++
-  }
-  return `${value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`
-}
-
 const FOLDER_INPUT = { webkitdirectory: '', directory: '' } as Record<string, string>
-
 type PendingDelete = { kind: 'file' | 'folder'; id: string; name: string } | null
 
 export function FilesScreen({ session, onNavigate, onLock }: Props) {
   const [folderId, setFolderId] = useState<string | null>(null)
-  const [folders, setFolders] = useState<VaultFolder[]>(() => session.foldersIn(null))
-  const [entries, setEntries] = useState<VaultEntry[]>(() => session.entriesIn(null))
-  const [search, setSearch] = useState('')
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
@@ -49,36 +34,6 @@ export function FilesScreen({ session, onNavigate, onLock }: Props) {
   const filesInput = useRef<HTMLInputElement>(null)
   const folderInput = useRef<HTMLInputElement>(null)
 
-  const breadcrumb = session.folderPath(folderId)
-  const parentId = breadcrumb.length > 1 ? breadcrumb[breadcrumb.length - 2].id : null
-  const currentFolderName = breadcrumb.at(-1)?.name ?? 'Files'
-
-  const query = search.trim().toLowerCase()
-  const shownFolders = useMemo(
-    () => (query ? folders.filter((folder) => folder.name.toLowerCase().includes(query)) : folders),
-    [folders, query],
-  )
-  const shownEntries = useMemo(
-    () => (query ? entries.filter((entry) => entry.name.toLowerCase().includes(query)) : entries),
-    [entries, query],
-  )
-
-  function refresh(id: string | null = folderId) {
-    setFolders(session.foldersIn(id))
-    setEntries(session.entriesIn(id))
-  }
-
-  function goTo(id: string | null) {
-    setFolderId(id)
-    setSearch('')
-    setError('')
-    setNotice('')
-    setCreating(false)
-    setRenamingFolder(null)
-    setRenamingFile(null)
-    setMoving(null)
-    refresh(id)
-  }
 
   async function run(label: string, action: () => Promise<void>) {
     setBusy(label)
@@ -90,18 +45,17 @@ export function FilesScreen({ session, onNavigate, onLock }: Props) {
       setError(String(caught))
     } finally {
       setBusy('')
-      refresh()
     }
   }
 
-  const importFile = (file: File, targetFolder: string | null) =>
+  const importFile = (file: File, target: string | null) =>
     file.arrayBuffer().then((buffer) =>
       session.addFile({
         name: file.name,
         mime: file.type || 'application/octet-stream',
         data: new Uint8Array(buffer),
         mtime: file.lastModified,
-        folderId: targetFolder,
+        folderId: target,
       }),
     )
 
@@ -170,6 +124,41 @@ export function FilesScreen({ session, onNavigate, onLock }: Props) {
     }))
     .sort((a, b) => a.label.localeCompare(b.label))
 
+  const toolbar = (
+    <>
+      <button type="button" onClick={() => setCreating(true)} disabled={busy !== ''}>
+        New folder
+      </button>
+      <button type="button" onClick={() => filesInput.current?.click()} disabled={busy !== ''}>
+        Upload files
+      </button>
+      <button type="button" onClick={() => folderInput.current?.click()} disabled={busy !== ''}>
+        Upload folder
+      </button>
+      <input
+        ref={filesInput}
+        type="file"
+        multiple
+        hidden
+        onChange={(event) => {
+          importFiles(Array.from(event.target.files ?? []))
+          event.target.value = ''
+        }}
+      />
+      <input
+        ref={folderInput}
+        type="file"
+        multiple
+        hidden
+        {...FOLDER_INPUT}
+        onChange={(event) => {
+          importFolder(Array.from(event.target.files ?? []))
+          event.target.value = ''
+        }}
+      />
+    </>
+  )
+
   if (open) {
     return (
       <AppShell active="files" onNavigate={onNavigate} onLock={onLock}>
@@ -179,11 +168,9 @@ export function FilesScreen({ session, onNavigate, onLock }: Props) {
           entry={open}
           onClose={() => {
             setOpen(null)
-            refresh()
           }}
           onSaved={() => {
             setOpen(null)
-            refresh()
           }}
         />
       </AppShell>
@@ -193,124 +180,25 @@ export function FilesScreen({ session, onNavigate, onLock }: Props) {
   return (
     <AppShell active="files" onNavigate={onNavigate} onLock={onLock}>
       <div className="page">
-        <header className="page-head">
-          <div className="titles">
-            <nav className="crumb" aria-label="Breadcrumb">
-              <button type="button" onClick={() => goTo(null)}>
-                Vault
-              </button>
-              {breadcrumb.map((folder) => (
-                <span key={folder.id}>
-                  <span className="crumb-sep">/</span>
-                  <button type="button" onClick={() => goTo(folder.id)}>
-                    {folder.name}
-                  </button>
-                </span>
-              ))}
-            </nav>
-            <h1>
-              {folderId !== null && (
-                <button type="button" className="back-button" onClick={() => goTo(parentId)} title="Back">
-                  ←
-                </button>
-              )}
-              {currentFolderName}
-            </h1>
-          </div>
-
-          <div className="toolbar">
-            <input
-              type="search"
-              className="search"
-              value={search}
-              placeholder="Search here"
-              onChange={(event) => setSearch(event.target.value)}
-            />
-            <button type="button" onClick={() => setCreating(true)} disabled={busy !== ''}>
-              New folder
-            </button>
-            <button type="button" onClick={() => filesInput.current?.click()} disabled={busy !== ''}>
-              Upload files
-            </button>
-            <button type="button" onClick={() => folderInput.current?.click()} disabled={busy !== ''}>
-              Upload folder
-            </button>
-            <input
-              ref={filesInput}
-              type="file"
-              multiple
-              hidden
-              onChange={(event) => {
-                importFiles(Array.from(event.target.files ?? []))
-                event.target.value = ''
-              }}
-            />
-            <input
-              ref={folderInput}
-              type="file"
-              multiple
-              hidden
-              {...FOLDER_INPUT}
-              onChange={(event) => {
-                importFolder(Array.from(event.target.files ?? []))
-                event.target.value = ''
-              }}
-            />
-          </div>
-        </header>
-
-        {creating && (
-          <form
-            className="inline-form"
-            onSubmit={(event) => {
-              event.preventDefault()
-              const value = newFolderName
-              void run('Creating…', async () => {
-                await session.createFolder(value, folderId)
-                setCreating(false)
-                setNewFolderName('')
-              })
-            }}
-          >
-            <input
-              type="text"
-              value={newFolderName}
-              placeholder="Folder name"
-              autoFocus
-              onChange={(event) => setNewFolderName(event.target.value)}
-            />
-            <button type="submit" disabled={busy !== '' || newFolderName.trim() === ''}>
-              Create
-            </button>
-            <button type="button" className="ghost" onClick={() => setCreating(false)}>
-              Cancel
-            </button>
-          </form>
-        )}
-
-        {error && <p className="error">{error}</p>}
-        {notice && <p className="notice">{notice}</p>}
-        {busy && <p className="muted">{busy}</p>}
-
-        <div
-          className={`dropzone${dragging ? ' dragging' : ''}`}
-          onDragOver={(event) => {
-            event.preventDefault()
-            setDragging(true)
+        <FileBrowser
+          session={session}
+          folderId={folderId}
+          onNavigate={(id) => {
+            setFolderId(id)
+            setError('')
+            setNotice('')
+            setCreating(false)
+            setRenamingFolder(null)
+            setRenamingFile(null)
+            setMoving(null)
           }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={onDrop}
-        >
-          <span>Drop files here, or use the buttons above.</span>
-        </div>
-
-        {shownFolders.length === 0 && shownEntries.length === 0 ? (
-          <p className="muted empty">{query ? 'Nothing matches that search.' : 'This folder is empty.'}</p>
-        ) : (
-          <ul className="listing">
-            {shownFolders.map((folder) => (
-              <li key={folder.id} className="row folder-row">
-                {renamingFolder === folder.id ? (
+          onOpenFile={setOpen}
+          toolbar={toolbar}
+          renderActions={(row) => {
+            if (row.kind === 'folder') {
+              const folder = row.folder
+              if (renamingFolder === folder.id) {
+                return (
                   <form
                     className="inline-form grow"
                     onSubmit={(event) => {
@@ -322,7 +210,7 @@ export function FilesScreen({ session, onNavigate, onLock }: Props) {
                       })
                     }}
                   >
-                    <input type="text" value={renameValue} autoFocus onChange={(event) => setRenameValue(event.target.value)} />
+                    <input type="text" value={renameValue} autoFocus onChange={(e) => setRenameValue(e.target.value)} />
                     <button type="submit" disabled={renameValue.trim() === ''}>
                       Save
                     </button>
@@ -330,127 +218,153 @@ export function FilesScreen({ session, onNavigate, onLock }: Props) {
                       Cancel
                     </button>
                   </form>
-                ) : (
-                  <>
-                    <button type="button" className="name folder" onClick={() => goTo(folder.id)}>
-                      <span className="icon" aria-hidden="true">
-                        📁
-                      </span>
-                      {folder.name}
-                    </button>
-                    <span className="meta">
-                      {session.entriesIn(folder.id).length} file
-                      {session.entriesIn(folder.id).length === 1 ? '' : 's'}
-                    </span>
-                    <span className="row-actions">
-                      <button
-                        type="button"
-                        className="ghost"
-                        onClick={() => {
-                          setRenamingFolder(folder.id)
-                          setRenameValue(folder.name)
-                        }}
-                      >
-                        Rename
-                      </button>
-                      <button
-                        type="button"
-                        className="ghost"
-                        onClick={() => setDeleting({ kind: 'folder', id: folder.id, name: folder.name })}
-                      >
-                        Delete
-                      </button>
-                    </span>
-                  </>
-                )}
-              </li>
-            ))}
-
-            {shownEntries.map((entry) => (
-              <li key={entry.id} className="row">
-                {renamingFile === entry.id ? (
-                  <form
-                    className="inline-form grow"
-                    onSubmit={(event) => {
-                      event.preventDefault()
-                      const value = renameValue
-                      void run('Renaming…', async () => {
-                        await session.renameFile(entry.id, value)
-                        setRenamingFile(null)
-                      })
+                )
+              }
+              return (
+                <>
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={() => {
+                      setRenamingFolder(folder.id)
+                      setRenameValue(folder.name)
                     }}
                   >
-                    <input type="text" value={renameValue} autoFocus onChange={(event) => setRenameValue(event.target.value)} />
-                    <button type="submit" disabled={renameValue.trim() === ''}>
-                      Save
-                    </button>
-                    <button type="button" className="ghost" onClick={() => setRenamingFile(null)}>
-                      Cancel
-                    </button>
-                  </form>
+                    Rename
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={() => setDeleting({ kind: 'folder', id: folder.id, name: folder.name })}
+                  >
+                    Delete
+                  </button>
+                </>
+              )
+            }
+
+            const entry = row.entry
+            if (renamingFile === entry.id) {
+              return (
+                <form
+                  className="inline-form grow"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    const value = renameValue
+                    void run('Renaming…', async () => {
+                      await session.renameFile(entry.id, value)
+                      setRenamingFile(null)
+                    })
+                  }}
+                >
+                  <input type="text" value={renameValue} autoFocus onChange={(e) => setRenameValue(e.target.value)} />
+                  <button type="submit" disabled={renameValue.trim() === ''}>
+                    Save
+                  </button>
+                  <button type="button" className="ghost" onClick={() => setRenamingFile(null)}>
+                    Cancel
+                  </button>
+                </form>
+              )
+            }
+            return (
+              <>
+                {moving === entry.id ? (
+                  <select
+                    autoFocus
+                    defaultValue=""
+                    onChange={(event) => {
+                      const target = event.target.value
+                      setMoving(null)
+                      if (target === '') return
+                      void run('Moving…', async () => {
+                        await session.moveFile(entry.id, target === 'root' ? null : target)
+                      })
+                    }}
+                    onBlur={() => setMoving(null)}
+                  >
+                    <option value="">Move to…</option>
+                    <option value="root">Vault (top level)</option>
+                    {folderOptions.map((option) => (
+                      <option key={option.id} value={option.id}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
                 ) : (
-                  <>
-                    <button type="button" className="name" onClick={() => setOpen(entry)}>
-                      {entry.name}
-                    </button>
-                    <span className="meta">
-                      {formatSize(entry.size)} · {new Date(entry.mtime).toLocaleDateString()}
-                    </span>
-                    <span className="row-actions">
-                      {moving === entry.id ? (
-                        <select
-                          autoFocus
-                          defaultValue=""
-                          onChange={(event) => {
-                            const target = event.target.value
-                            setMoving(null)
-                            if (target === '') return
-                            void run('Moving…', async () => {
-                              await session.moveFile(entry.id, target === 'root' ? null : target)
-                            })
-                          }}
-                          onBlur={() => setMoving(null)}
-                        >
-                          <option value="">Move to…</option>
-                          <option value="root">Vault (top level)</option>
-                          {folderOptions.map((option) => (
-                            <option key={option.id} value={option.id}>
-                              {option.label}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <button type="button" className="ghost" onClick={() => setMoving(entry.id)}>
-                          Move
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="ghost"
-                        onClick={() => {
-                          setRenamingFile(entry.id)
-                          setRenameValue(entry.name)
-                        }}
-                      >
-                        Rename
-                      </button>
-                      <button type="button" className="ghost" onClick={() => void exportFile(entry)}>
-                        Export
-                      </button>
-                      <button
-                        type="button"
-                        className="ghost"
-                        onClick={() => setDeleting({ kind: 'file', id: entry.id, name: entry.name })}
-                      >
-                        Delete
-                      </button>
-                    </span>
-                  </>
+                  <button type="button" className="ghost" onClick={() => setMoving(entry.id)}>
+                    Move
+                  </button>
                 )}
-              </li>
-            ))}
-          </ul>
-        )}
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => {
+                    setRenamingFile(entry.id)
+                    setRenameValue(entry.name)
+                  }}
+                >
+                  Rename
+                </button>
+                <button type="button" className="ghost" onClick={() => void exportFile(entry)}>
+                  Export
+                </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => setDeleting({ kind: 'file', id: entry.id, name: entry.name })}
+                >
+                  Delete
+                </button>
+              </>
+            )
+          }}
+        >
+          {creating && (
+            <form
+              className="inline-form"
+              onSubmit={(event) => {
+                event.preventDefault()
+                const value = newFolderName
+                void run('Creating…', async () => {
+                  await session.createFolder(value, folderId)
+                  setCreating(false)
+                  setNewFolderName('')
+                })
+              }}
+            >
+              <input
+                type="text"
+                value={newFolderName}
+                placeholder="Folder name"
+                autoFocus
+                onChange={(event) => setNewFolderName(event.target.value)}
+              />
+              <button type="submit" disabled={busy !== '' || newFolderName.trim() === ''}>
+                Create
+              </button>
+              <button type="button" className="ghost" onClick={() => setCreating(false)}>
+                Cancel
+              </button>
+            </form>
+          )}
+
+          {error && <p className="error">{error}</p>}
+          {notice && <p className="notice">{notice}</p>}
+          {busy && <p className="muted">{busy}</p>}
+
+          <div
+            className={`dropzone${dragging ? ' dragging' : ''}`}
+            onDragOver={(event) => {
+              event.preventDefault()
+              setDragging(true)
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={onDrop}
+          >
+            <span>Drop files here, or use the buttons above.</span>
+          </div>
+        </FileBrowser>
       </div>
 
       {deleting && (

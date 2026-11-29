@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Confirm } from '../components/Confirm'
+import { FileBrowser } from '../components/FileBrowser'
 import { exposeShare, unexposeShare, type ExposeInfo } from '../vault/expose'
 import { newSharePassword, type ShareRecord } from '../vault/share-link'
 import { buildShareLink } from '../vault/share-client'
@@ -10,13 +11,6 @@ interface Props {
   session: VaultSession
 }
 
-interface TreeNode {
-  kind: 'folder' | 'file'
-  id: string
-  name: string
-  depth: number
-}
-
 const EXPIRY = [
   { label: 'Choose an expiry…', value: '' },
   { label: '1 hour', value: String(60 * 60 * 1000) },
@@ -25,17 +19,6 @@ const EXPIRY = [
   { label: '30 days', value: String(30 * 24 * 60 * 60 * 1000) },
   { label: 'Never', value: 'never' },
 ]
-
-function flatten(session: VaultSession, parent: string | null, depth: number, out: TreeNode[]): TreeNode[] {
-  for (const folder of session.foldersIn(parent)) {
-    out.push({ kind: 'folder', id: folder.id, name: folder.name, depth })
-    flatten(session, folder.id, depth + 1, out)
-  }
-  for (const entry of session.entriesIn(parent)) {
-    out.push({ kind: 'file', id: entry.id, name: entry.name, depth })
-  }
-  return out
-}
 
 function expiryLabel(expiresAt: number | null, now: number): string {
   if (expiresAt === null) return 'never expires'
@@ -57,7 +40,7 @@ export function SharingScreen({ session }: Props) {
     { shareId: string; requestId: string; createdAt: number; files: { id: string; name: string; size: number }[] }[]
   >([])
 
-  const [search, setSearch] = useState('')
+  const [pickerFolder, setPickerFolder] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [folderIds, setFolderIds] = useState<string[]>([])
   const [fileIds, setFileIds] = useState<string[]>([])
@@ -119,7 +102,7 @@ export function SharingScreen({ session }: Props) {
   }
 
   function resetForm() {
-    setSearch('')
+    setPickerFolder(null)
     setName('')
     setFolderIds([])
     setFileIds([])
@@ -177,11 +160,11 @@ export function SharingScreen({ session }: Props) {
     return base ? buildShareLink(base, share.id, share.token) : null
   }
 
-  const tree = flatten(session, null, 0, []).filter((node) =>
-    search.trim() ? node.name.toLowerCase().includes(search.trim().toLowerCase()) : true,
-  )
-
   const selectedCount = folderIds.length + fileIds.length
+
+  function toggle(list: string[], id: string, setter: (next: string[]) => void) {
+    setter(list.includes(id) ? list.filter((item) => item !== id) : [...list, id])
+  }
 
   return (
     <div className="page">
@@ -361,49 +344,8 @@ export function SharingScreen({ session }: Props) {
       )}
 
       {mode === 'create' && (
-        <div className="create-grid">
-          <section className="card wide">
-            <label>
-              Search
-              <input
-                type="search"
-                value={search}
-                placeholder="Filter folders and files"
-                onChange={(event) => setSearch(event.target.value)}
-              />
-            </label>
-            <p className="muted">What is in the link · {selectedCount} selected</p>
-            <ul className="tree tall">
-              {tree.length === 0 && <li className="muted">Nothing matches.</li>}
-              {tree.map((node) => {
-                const selected = node.kind === 'folder' ? folderIds.includes(node.id) : fileIds.includes(node.id)
-                return (
-                  <li key={node.id} style={{ paddingLeft: `${node.depth * 1.1}rem` }}>
-                    <label className="tree-row">
-                      <input
-                        type="checkbox"
-                        checked={selected}
-                        onChange={(event) => {
-                          const current = node.kind === 'folder' ? folderIds : fileIds
-                          const setter = node.kind === 'folder' ? setFolderIds : setFileIds
-                          setter(
-                            event.target.checked ? [...current, node.id] : current.filter((id) => id !== node.id),
-                          )
-                        }}
-                      />
-                      <span>
-                        {node.kind === 'folder' ? '📁 ' : ''}
-                        {node.name}
-                      </span>
-                    </label>
-                  </li>
-                )
-              })}
-            </ul>
-          </section>
-
-          <section className="card">
-            <h2>Details</h2>
+        <div className="page-fill">
+          <section className="card wide details-bar">
             <label>
               Name
               <input
@@ -414,22 +356,16 @@ export function SharingScreen({ session }: Props) {
               />
             </label>
 
-            <p className="muted">Permissions</p>
-            <div className="segmented">
-              <button
-                type="button"
-                className={canWrite ? '' : 'active'}
-                onClick={() => setCanWrite(false)}
-              >
-                View only
-              </button>
-              <button
-                type="button"
-                className={canWrite ? 'active' : ''}
-                onClick={() => setCanWrite(true)}
-              >
-                View + upload
-              </button>
+            <div className="field">
+              <span className="field-label">Permissions</span>
+              <div className="segmented">
+                <button type="button" className={canWrite ? '' : 'active'} onClick={() => setCanWrite(false)}>
+                  View only
+                </button>
+                <button type="button" className={canWrite ? 'active' : ''} onClick={() => setCanWrite(true)}>
+                  View + upload
+                </button>
+              </div>
             </div>
 
             <label>
@@ -443,16 +379,31 @@ export function SharingScreen({ session }: Props) {
               </select>
             </label>
 
-            <label>
+            <label className="grow">
               Share password
               <input type="text" value={password} spellCheck={false} onChange={(event) => setPassword(event.target.value)} />
             </label>
-            <div className="toolbar">
+
+            <div className="field">
+              <span className="field-label">&nbsp;</span>
               <button type="button" className="ghost" onClick={() => setPassword(newSharePassword())}>
                 New password
               </button>
             </div>
           </section>
+
+          <FileBrowser
+            session={session}
+            folderId={pickerFolder}
+            onNavigate={setPickerFolder}
+            selectable
+            selectedFolders={folderIds}
+            selectedFiles={fileIds}
+            onToggleFolder={(id) => toggle(folderIds, id, setFolderIds)}
+            onToggleFile={(id) => toggle(fileIds, id, setFileIds)}
+            onOpenFile={(entry) => toggle(fileIds, entry.id, setFileIds)}
+            emptyLabel="Nothing here to share."
+          />
         </div>
       )}
 
