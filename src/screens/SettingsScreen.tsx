@@ -215,6 +215,12 @@ export function SettingsScreen({ session, onNavigate, onLock }: Props) {
                   Vault app on the other device, point it at the address below, and enter the master
                   password there. The share stops when you lock the vault.
                 </p>
+                <p className="muted">
+                  These addresses only work on the same network. From another network, join both
+                  devices to a Tailscale (or Headscale) network and use this device’s{' '}
+                  <code>100.x</code> address instead — the app accepts it, and Tailscale encrypts the
+                  transport.
+                </p>
                 {shareError && <p className="error">{shareError}</p>}
                 {share ? (
                   <>

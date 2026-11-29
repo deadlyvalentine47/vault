@@ -71,17 +71,42 @@ export class RemoteStorage implements VaultStorage {
   }
 }
 
-// The app only talks to private addresses: a LAN share, never the internet.
+// The app only talks to addresses that cannot be the public internet. That
+// includes the carrier-grade NAT range Tailscale and Headscale hand out
+// (100.64.0.0/10), which is what makes a share reachable from another network
+// without exposing anything to the internet.
 export function isPrivateAddress(raw: string): boolean {
   let host: string
   try {
-    host = new URL(raw).hostname
+    host = new URL(raw).hostname.toLowerCase()
   } catch {
     return false
   }
-  if (host === 'localhost' || host.endsWith('.local')) return true
-  const parts = host.split('.').map(Number)
-  if (parts.length !== 4 || parts.some((part) => Number.isNaN(part))) return false
-  const [a, b] = parts
-  return a === 10 || a === 127 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31)
+
+  // IPv6 literals arrive wrapped in brackets.
+  if (host.startsWith('[') && host.endsWith(']')) {
+    const inner = host.slice(1, -1)
+    return inner === '::1' || inner.startsWith('fd') || inner.startsWith('fc') || inner.startsWith('fe80')
+  }
+
+  if (
+    host === 'localhost' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    // Tailscale MagicDNS names, e.g. phone.tailnet-abc.ts.net
+    host.endsWith('.ts.net')
+  ) {
+    return true
+  }
+
+  const parts = host.split('.')
+  if (parts.length !== 4) return false
+  if (parts.some((part) => !/^\d{1,3}$/.test(part) || Number(part) > 255)) return false
+
+  const [a, b] = parts.map(Number)
+  if (a === 10 || a === 127) return true
+  if (a === 192 && b === 168) return true
+  if (a === 172 && b >= 16 && b <= 31) return true
+  if (a === 100 && b >= 64 && b <= 127) return true
+  return false
 }
